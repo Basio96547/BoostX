@@ -28,6 +28,7 @@ import android.text.style.URLSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -60,6 +61,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var noiseGateSwitch: MaterialSwitch
     private lateinit var normalizeSwitch: MaterialSwitch
     private lateinit var callBoostSwitch: MaterialSwitch
+    private lateinit var earbudModeSwitch: MaterialSwitch
+    private lateinit var gamingModeSwitch: MaterialSwitch
+    private lateinit var earbudModeText: TextView
+    private lateinit var gamingModeText: TextView
+    private lateinit var earbudModeHint: TextView
     private lateinit var noiseGateText: TextView
     private lateinit var normalizeText: TextView
     private lateinit var callBoostText: TextView
@@ -72,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var enhanceTitle: TextView
     private lateinit var enhancePanel: LinearLayout
     private lateinit var presetGroup: MaterialButtonToggleGroup
+    private lateinit var presetScroll: HorizontalScrollView
     private lateinit var outputDeviceTextView: TextView
     private lateinit var serviceStatusView: TextView
     private lateinit var deviceProfileBar: LinearLayout
@@ -80,6 +87,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var compareButton: MaterialButton
     private lateinit var effectsFailedBanner: LinearLayout
     private lateinit var retryEffectsButton: MaterialButton
+    private lateinit var boostCeilingHint: TextView
+    private lateinit var hardwareCard: LinearLayout
+    private lateinit var hardwareText: TextView
+    private lateinit var hardwareNote: TextView
 
     /** Voicing presets in the same order as the buttons in the toggle group. */
     private val presetButtons by lazy {
@@ -88,7 +99,8 @@ class MainActivity : AppCompatActivity() {
             R.id.presetVocal to AudioController.Preset.VOCAL,
             R.id.presetBass to AudioController.Preset.BASS,
             R.id.presetMovie to AudioController.Preset.MOVIE,
-            R.id.presetNight to AudioController.Preset.NIGHT
+            R.id.presetNight to AudioController.Preset.NIGHT,
+            R.id.presetUltra to AudioController.Preset.ULTRA
         )
     }
 
@@ -135,8 +147,25 @@ class MainActivity : AppCompatActivity() {
             }
             showEffectsFailedBanner(audioService?.audioController?.effectsFailed == true)
 
-            audioService?.audioController?.let { syncBoostCeiling(it) }
+            // The gain budget moves with the output route and with SoC throttling — keep the
+            // readout honest instead of showing a ceiling that is no longer being applied.
+            audioService?.audioController?.onHeadroomChanged = {
+                runOnUiThread {
+                    updateHardwareCard()
+                    updateBoostUI(boostSlider.value)
+                }
+            }
+
+            audioService?.audioController?.let { ctrl ->
+                syncBoostCeiling(ctrl)
+                // The service found the output long before this activity bound to it, so ask
+                // for the state we missed rather than waiting for the next change.
+                ctrl.describeCurrentDevice()?.let { outputDeviceTextView.text = it }
+                ctrl.emitCurrentDevice()
+            }
             showEngineHint()
+            updateHardwareCard()
+            updateBoostUI(boostSlider.value)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -170,6 +199,11 @@ class MainActivity : AppCompatActivity() {
         noiseGateSwitch = findViewById(R.id.noiseGateSwitch)
         normalizeSwitch = findViewById(R.id.normalizeSwitch)
         callBoostSwitch = findViewById(R.id.callBoostSwitch)
+        earbudModeSwitch = findViewById(R.id.earbudModeSwitch)
+        gamingModeSwitch = findViewById(R.id.gamingModeSwitch)
+        earbudModeText = findViewById(R.id.earbudModeText)
+        gamingModeText = findViewById(R.id.gamingModeText)
+        earbudModeHint = findViewById(R.id.earbudModeHint)
         noiseGateText = findViewById(R.id.noiseGateText)
         normalizeText = findViewById(R.id.normalizeText)
         callBoostText = findViewById(R.id.callBoostText)
@@ -182,6 +216,7 @@ class MainActivity : AppCompatActivity() {
         enhanceTitle = findViewById(R.id.enhanceTitle)
         enhancePanel = findViewById(R.id.enhancePanel)
         presetGroup = findViewById(R.id.presetGroup)
+        presetScroll = findViewById(R.id.presetScroll)
         outputDeviceTextView = findViewById(R.id.outputDeviceText)
         serviceStatusView = findViewById(R.id.serviceStatus)
         deviceProfileBar = findViewById(R.id.deviceProfileBar)
@@ -190,9 +225,14 @@ class MainActivity : AppCompatActivity() {
         compareButton = findViewById(R.id.compareButton)
         effectsFailedBanner = findViewById(R.id.effectsFailedBanner)
         retryEffectsButton = findViewById(R.id.retryEffectsButton)
+        boostCeilingHint = findViewById(R.id.boostCeilingHint)
+        hardwareCard = findViewById(R.id.hardwareCard)
+        hardwareText = findViewById(R.id.hardwareText)
+        hardwareNote = findViewById(R.id.hardwareNote)
 
         deviceProfileBar.visibility = View.GONE
         effectsFailedBanner.visibility = View.GONE
+        hardwareCard.visibility = View.GONE
 
         saveProfileButton.setOnClickListener { saveCurrentProfile() }
         findViewById<TextView>(R.id.infoIcon).setOnClickListener { showAppInfo() }
@@ -257,6 +297,18 @@ class MainActivity : AppCompatActivity() {
             audioService?.setCallBoostEnabled(isChecked)
         }
 
+        earbudModeSwitch.setOnCheckedChangeListener { _, isChecked ->
+            handleAccentSwitch(earbudModeSwitch, earbudModeText, isChecked)
+            audioService?.setEarbudProfileEnabled(isChecked)
+            updateEarbudHint()
+        }
+
+        gamingModeSwitch.setOnCheckedChangeListener { _, isChecked ->
+            handleAccentSwitch(gamingModeSwitch, gamingModeText, isChecked)
+            audioService?.setGamingModeEnabled(isChecked)
+            updateHardwareCard()
+        }
+
         presetGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             presetButtons.firstOrNull { it.first == checkedId }?.let { (_, preset) ->
@@ -309,9 +361,18 @@ class MainActivity : AppCompatActivity() {
         callBoostSwitch.isChecked = savedCallBoost
         handleAccentSwitch(callBoostSwitch, callBoostText, savedCallBoost)
 
+        val savedEarbud = prefs.getBoolean(AudioBoostService.KEY_EARBUD_PROFILE, false)
+        earbudModeSwitch.isChecked = savedEarbud
+        handleAccentSwitch(earbudModeSwitch, earbudModeText, savedEarbud)
+
+        val savedGaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
+        gamingModeSwitch.isChecked = savedGaming
+        handleAccentSwitch(gamingModeSwitch, gamingModeText, savedGaming)
+
         presetGroup.check(
             presetButtons.firstOrNull { it.second == savedPreset }?.first ?: R.id.presetBalanced
         )
+        resetPresetScroll()
 
         boostSlider.value = snapToStep(savedBoost, boostSlider)
         volumeSlider.value = savedVolume.coerceIn(volumeSlider.valueFrom, volumeSlider.valueTo)
@@ -329,6 +390,20 @@ class MainActivity : AppCompatActivity() {
     /** Builds before the 10 % ceiling stored boost on a 0–100 scale — rescale it once. */
     private fun migrateBoostScale(saved: Float): Float =
         if (saved > AudioController.MAX_BOOST_PERCENT) saved / 10f else saved
+
+    /**
+     * A HorizontalScrollView starts at scroll position zero, which is the *left* edge — the
+     * far end of the list in a right-to-left layout. Left alone it opens showing the last
+     * preset with the first ones scrolled off-screen, so send it back to the start.
+     */
+    private fun resetPresetScroll() {
+        presetScroll.post {
+            presetScroll.fullScroll(
+                if (presetScroll.layoutDirection == View.LAYOUT_DIRECTION_RTL) View.FOCUS_RIGHT
+                else View.FOCUS_LEFT
+            )
+        }
+    }
 
     private fun snapToStep(value: Float, slider: Slider): Float {
         val step = slider.stepSize
@@ -391,8 +466,24 @@ class MainActivity : AppCompatActivity() {
         audioService?.applyBalance(level)
     }
 
+    /**
+     * The slider is a percentage of *this output's* headroom, so the percentage alone says
+     * nothing about how hard the engine is actually pushing — 10 % into a wired flagship and
+     * 10 % into the built-in speaker are different amounts of gain. Show the dB too.
+     */
     private fun updateBoostUI(level: Float) {
-        boostTextView.text = getString(R.string.boost_value_format, level)
+        val ctrl = audioService?.audioController
+        val ceiling = ctrl?.gainCeilingDb
+        boostTextView.text = if (ctrl != null && ceiling != null && ceiling > 0f) {
+            getString(
+                R.string.boost_gain_format,
+                Format.percent(level),
+                Format.db(level / AudioController.MAX_BOOST_PERCENT * ceiling)
+            )
+        } else {
+            getString(R.string.boost_value_format, Format.percent(level))
+        }
+
         // Thresholds sit on the 0–10 scale: past 7 is where a busy mix starts working the limiter.
         boostTextView.setTextColor(
             when {
@@ -401,6 +492,40 @@ class MainActivity : AppCompatActivity() {
                 else -> Color.GRAY
             }
         )
+    }
+
+    /**
+     * Shows what BoostX detected under the hood and — more usefully — anything currently
+     * holding the gain budget down, so a quieter-than-expected boost has a visible reason.
+     */
+    private fun updateHardwareCard() {
+        val ctrl = audioService?.audioController ?: return
+        hardwareCard.visibility = View.VISIBLE
+        hardwareText.text = ctrl.getDeviceSummary()
+
+        val note = ctrl.advisoryNote()
+        hardwareNote.text = note ?: ""
+        hardwareNote.visibility = if (note != null) View.VISIBLE else View.GONE
+
+        boostCeilingHint.text = getString(
+            R.string.boost_ceiling_dynamic,
+            Format.db(ctrl.gainCeilingDb),
+            ctrl.headroomQualifier()
+        )
+        updateEarbudHint()
+    }
+
+    /**
+     * The earbud switch means different things depending on what is connected — a measured
+     * correction for buds we recognise, a class-average guess for anything else. Say which.
+     */
+    private fun updateEarbudHint() {
+        val ctrl = audioService?.audioController ?: return
+        earbudModeHint.text = if (earbudModeSwitch.isChecked) {
+            "${ctrl.earbudProfileSummary()}\n${getString(R.string.earbud_mode_hint)}"
+        } else {
+            getString(R.string.earbud_mode_hint)
+        }
     }
 
     private fun updateVolumeUI(level: Int) {
@@ -418,8 +543,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateBalanceUI(level: Int) {
         balanceLevelTextView.text = when {
             level == 0 -> getString(R.string.balance_center)
-            level < 0 -> getString(R.string.balance_left_format, -level)
-            else -> getString(R.string.balance_right_format, level)
+            level < 0 -> getString(R.string.balance_left_format, Format.percent(-level))
+            else -> getString(R.string.balance_right_format, Format.percent(level))
         }
     }
 
@@ -604,9 +729,24 @@ class MainActivity : AppCompatActivity() {
     // ──────────────────────────────────────────────────────────────────────────
 
     private fun checkPermissions() {
+        val needed = mutableListOf<String>()
+
+        // The Visualizer tap that drives Auto Loudness counts as recording.
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1001)
+            needed += Manifest.permission.RECORD_AUDIO
+        }
+
+        // From Android 13 the foreground-service notification is silently dropped without
+        // this — which takes the whole ongoing-service UI with it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+
+        if (needed.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1001)
         }
     }
 

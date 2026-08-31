@@ -1,116 +1,163 @@
 <resources>
-    <string name="app_name">BoostX</string>
-    <string name="output_device_unknown">Output Device: Unknown</string>
-    <string name="volume_label">Volume: </string>
-    <string name="volume_slider_desc">Volume level slider</string>
-    <string name="boost_label">Boost: </string>
-    <string name="gradual_label">Gradual</string>
-    <string name="boost_slider_desc">Boost level slider</string>
-    <string name="start_on_boot_label">Start on Boot</string>
-    <string name="boost_value_format">%.1f%%</string>
-    <string name="boost_ceiling_hint" formatted="false">Capped at 10% of full scale — clean gain, no clipping.</string>
+    <!-- التطبيق عربي فقط: هذا الملف هو المصدر الوحيد للنصوص، ولا توجد لغات أخرى. -->
 
-    <!-- Sound enhancement -->
-    <string name="enhance_label">Sound Enhancement</string>
-    <string name="enhance_hint">Clarity lifts detail and cuts muddiness. Depth adds sub-bass and stereo width. Both are peak-limited.</string>
-    <string name="enhance_hint_dolby">Dolby Atmos is active and re-EQs the mix after BoostX. Turn it off in Settings › Sounds › Sound quality and effects for a clean result.</string>
-    <string name="enhance_hint_legacy">This device predates the multiband engine — clarity and depth run on the classic equalizer, with a coarser curve.</string>
-    <string name="clarity_label">Clarity</string>
-    <string name="clarity_slider_desc">Clarity level slider</string>
-    <string name="depth_label">Depth</string>
-    <string name="depth_slider_desc">Depth level slider</string>
+    <!-- اسم تجاري — لا يُترجم -->
+    <string name="app_name" translatable="false">BoostX</string>
 
-    <!-- Balance -->
-    <string name="balance_label">Balance</string>
-    <string name="balance_slider_desc">Left-right balance slider</string>
-    <string name="balance_center">Center</string>
-    <string name="balance_left_format">L %d%%</string>
-    <string name="balance_right_format">R %d%%</string>
+    <string name="output_device_unknown">جهاز الإخراج: غير معروف</string>
+    <string name="volume_label">مستوى الصوت</string>
+    <string name="volume_slider_desc">شريط مستوى الصوت</string>
+    <string name="boost_label">التعزيز</string>
+    <string name="gradual_label">تدريجي</string>
+    <string name="boost_slider_desc">شريط مستوى التعزيز</string>
+    <string name="start_on_boot_label">التشغيل عند الإقلاع</string>
+    <string name="boost_value_format">%s</string>
+    <string name="boost_ceiling_hint">سقف التعزيز يُحسب من مخرج الصوت الحالي.</string>
+    <!-- %1$.1f = التعزيز على مقياس 0–10، %2$.1f = ما يعادله بالديسيبل على هذا المخرج -->
+    <string name="boost_gain_format">%1$s · %2$s</string>
+    <!-- %1$.1f = السقف بالديسيبل، %2$s = سبب هذا الرقم -->
+    <string name="boost_ceiling_dynamic">حتى %1$s على هذا المخرج — %2$s</string>
 
-    <!-- Noise gate -->
-    <string name="noise_gate_label">Noise Gate</string>
-    <string name="noise_gate_hint">Cuts background hiss under quiet speech — good for podcasts and voice notes.</string>
+    <!-- تحسين الصوت -->
+    <string name="enhance_label">تحسين الصوت</string>
+    <string name="enhance_hint">الوضوح يبرز التفاصيل ويزيل التداخل. العمق يضيف باساً منخفضاً واتساعاً استيريو. كلاهما محدود الذروة.</string>
+    <string name="enhance_hint_dolby">دولبي أتموس مُفعَّل ويعيد ضبط النغمة بعد BoostX. أوقفه من الإعدادات ‏› الأصوات ‏› جودة الصوت والمؤثرات للحصول على نتيجة نظيفة.</string>
+    <string name="enhance_hint_legacy">هذا الجهاز أقدم من محرك النطاقات المتعددة — الوضوح والعمق يعملان على المعادل الكلاسيكي بمنحنى أخشن.</string>
+    <string name="clarity_label">الوضوح</string>
+    <string name="clarity_slider_desc">شريط مستوى الوضوح</string>
+    <string name="depth_label">العمق</string>
+    <string name="depth_slider_desc">شريط مستوى العمق</string>
 
-    <!-- Real-time loudness normalization -->
-    <string name="normalize_label">Auto Loudness</string>
-    <string name="normalize_hint">Evens out volume jumps between tracks and apps in real time. Works within the same safety ceiling as Boost.</string>
+    <!-- التوازن -->
+    <string name="balance_label">التوازن</string>
+    <string name="balance_slider_desc">شريط التوازن بين اليمين واليسار</string>
+    <string name="balance_center">الوسط</string>
+    <string name="balance_left_format">يسار %s</string>
+    <string name="balance_right_format">يمين %s</string>
 
-    <!-- Call boost -->
-    <string name="call_boost_label">Boost Calls</string>
-    <string name="call_boost_hint">Raises call volume to the system maximum automatically when a call starts (cellular or VoIP). BoostX cannot re-EQ call audio on all devices — this only controls volume.</string>
+    <!-- بوابة الضوضاء -->
+    <string name="noise_gate_label">بوابة الضوضاء</string>
+    <string name="noise_gate_hint">تقطع الهسهسة الخلفية تحت الكلام الهادئ — مناسبة للبودكاست والرسائل الصوتية.</string>
 
-    <!-- A/B compare -->
-    <string name="compare_button_label">Hold to Compare</string>
-    <string name="compare_active_label">Release to Restore</string>
+    <!-- ضبط الجهارة التلقائي -->
+    <string name="normalize_label">الجهارة التلقائية</string>
+    <string name="normalize_hint">توحّد القفزات في مستوى الصوت بين المقاطع والتطبيقات لحظياً، ضمن نفس سقف الأمان الخاص بالتعزيز.</string>
 
-    <!-- Effects failure banner -->
-    <string name="effects_failed_title">Audio Effects Unavailable</string>
-    <string name="effects_failed_message">BoostX couldn\'t attach to the system audio engine. This can happen right after boot — try again.</string>
-    <string name="retry_button">Retry</string>
+    <!-- تعزيز المكالمات -->
+    <string name="call_boost_label">تعزيز المكالمات</string>
+    <string name="call_boost_hint">يرفع صوت المكالمة إلى الحد الأقصى تلقائياً عند بدئها (شبكية أو عبر الإنترنت). لا يستطيع BoostX تعديل نغمة صوت المكالمة على كل الأجهزة — هذا يتحكم في مستوى الصوت فقط.</string>
 
-    <string name="preset_balanced">Balanced</string>
-    <string name="preset_vocal">Vocal</string>
-    <string name="preset_bass">Bass</string>
-    <string name="preset_movie">Movie</string>
-    <string name="preset_night">Night</string>
+    <!-- ملف السماعات: تصحيح درايفر ديناميكي 10 مم -->
+    <string name="earbud_mode_label">ملف السماعات</string>
+    <string name="earbud_mode_hint">تصحيح مُعايَر لدرايفر ديناميكي 10 مم: يلجم الباس الزائد حول 60–120 هرتز، ينظّف منطقة 200–320 هرتز، ويمدّ الهواء العلوي الذي يستطيع هذا الدرايفر إخراجه فعلاً. يُحفظ لكل سماعة على حدة.</string>
 
-    <string name="app_info_title">App Info</string>
-    <string name="version_label">Version:</string>
-    <string name="api_level_label">API Level:</string>
-    <string name="developer_label">Developer:</string>
-    <string name="source_label">Source:</string>
-    <string name="session_id_label">Session ID:</string>
-    <string name="package_label">Package:</string>
-    <string name="warning_text">Warning: Excessive boost may distort audio or harm speakers.</string>
+    <!-- وضع الألعاب -->
+    <string name="gaming_mode_label">وضع الألعاب</string>
+    <string name="gaming_mode_hint">يقصّر سلسلة المعالجة إلى معادل وحماية ذروة فقط. الضغط متعدد النطاقات والتوسيع الاستيريو يضيفان تأخيراً، وفي اللعب التزامن أهم من الاتساع.</string>
+    <string name="gaming_mode_active">وضع الألعاب فعّال — الضغط والتوسيع متوقفان لتقليل التأخير.</string>
 
-    <string name="no_device_detected">No Active Output Device Detected</string>
-    <string name="device_name_label">Device Name:</string>
-    <string name="device_type_label">Device Type:</string>
-    <string name="device_id_label">Device ID:</string>
-    <string name="channels_label">Channels:</string>
-    <string name="encodings_label">Encodings:</string>
-    <string name="sample_rates_label">Sample Rates:</string>
-    <string name="codec_label">Codec:</string>
+    <!-- المقارنة الفورية -->
+    <string name="compare_button_label">اضغط للمقارنة</string>
+    <string name="compare_active_label">ارفع للاستعادة</string>
 
-    <string name="device_bluetooth">Bluetooth</string>
-    <string name="device_wired_headphones">Wired Headphones</string>
-    <string name="device_usb_audio">USB Audio</string>
-    <string name="device_hdmi">HDMI Output</string>
-    <string name="device_speaker">Device Speaker</string>
-    <string name="device_earpiece">Earpiece</string>
-    <string name="device_unknown">Unknown Device</string>
-    <string name="format_unknown">Unknown Format</string>
+    <!-- شريط فشل المؤثرات -->
+    <string name="effects_failed_title">مؤثرات الصوت غير متاحة</string>
+    <string name="effects_failed_message">تعذّر على BoostX الاتصال بمحرك الصوت في النظام. قد يحدث هذا بعد الإقلاع مباشرة — أعد المحاولة.</string>
+    <string name="retry_button">إعادة المحاولة</string>
 
-    <!-- ForegroundService notifications -->
-    <string name="service_channel_name">BoostX Audio Service</string>
-    <string name="service_channel_desc">Keeps audio boost active while screen is off</string>
-    <string name="service_boost_active">Boost %.1f%% — Active</string>
-    <string name="service_boost_and_enhance">Boost %1$.1f%% · %2$s — Active</string>
-    <string name="service_enhance_only">Enhancement on · %s</string>
-    <string name="service_boost_off">Boost off — tap to configure</string>
-    <string name="service_stop">Stop</string>
-    <string name="service_running">● Running in background</string>
-    <string name="service_stopped">○ Service not running</string>
+    <string name="preset_balanced">متوازن</string>
+    <string name="preset_vocal">صوتي</string>
+    <string name="preset_bass">باس</string>
+    <string name="preset_movie">أفلام</string>
+    <string name="preset_night">ليلي</string>
+    <string name="preset_ultra">ألترا</string>
 
-    <!-- Quick Settings tile -->
-    <string name="tile_off">Off</string>
-    <string name="tile_enhance_only">Enhance</string>
+    <string name="app_info_title">معلومات التطبيق</string>
+    <string name="version_label">الإصدار:</string>
+    <string name="api_level_label">مستوى الواجهة:</string>
+    <string name="developer_label">المطوّر:</string>
+    <string name="source_label">المصدر:</string>
+    <string name="session_id_label">معرّف الجلسة:</string>
+    <string name="package_label">الحزمة:</string>
+    <string name="warning_text">تحذير: التعزيز المفرط قد يشوّه الصوت أو يضر بالسماعات.</string>
 
-    <!-- Samsung / Snapdragon info -->
-    <string name="dolby_active">Dolby Atmos ✓</string>
-    <string name="dolby_absent">No Dolby</string>
-    <string name="max_boost_label">Max: %.1f%%</string>
-    <string name="engine_label">Engine: %s</string>
+    <string name="no_device_detected">لم يتم رصد جهاز إخراج نشط</string>
+    <string name="device_name_label">اسم الجهاز:</string>
+    <string name="device_type_label">نوع الجهاز:</string>
+    <string name="channels_label">القنوات:</string>
+    <string name="codec_label">الكوديك:</string>
+    <string name="link_label">الوصلة:</string>
+    <string name="headroom_label">الهامش:</string>
+    <string name="latency_label">التأخير:</string>
 
-    <!-- Device profiles -->
-    <string name="profile_loaded">%s — profile loaded</string>
-    <string name="profile_none">%s — no saved profile</string>
-    <string name="profile_saved">Profile saved for %s</string>
-    <string name="save_profile">Save Profile</string>
+    <string name="device_bluetooth">بلوتوث</string>
+    <string name="device_ble_audio">صوت LE</string>
+    <string name="device_hearing_aid">سماعة طبية</string>
+    <string name="device_wired_headphones">سماعات سلكية</string>
+    <string name="device_usb_audio">صوت USB</string>
+    <string name="device_hdmi">مخرج HDMI</string>
+    <string name="device_line_out">مخرج خطي</string>
+    <string name="device_speaker">سماعة الجهاز</string>
+    <string name="device_earpiece">سماعة الأذن</string>
+    <string name="device_unknown">جهاز غير معروف</string>
 
-    <!-- Battery optimization dialog -->
-    <string name="battery_opt_title">Battery Optimization</string>
-    <string name="battery_opt_message">Disable battery optimization so BoostX stays active when the screen is off.</string>
-    <string name="settings_label">Settings</string>
-    <string name="cancel_label">Cancel</string>
+    <!-- أكواد الصوت — تُستنتج من قدرة الوصلة التي يبلّغ عنها النظام.
+         لا يكشف أندرويد للتطبيقات العادية الكوديك المتفاوَض عليه، لذا نميّز LDAC
+         بمعدل عيناته العالي، ونجمع AAC وSBC معاً لأنهما غير قابلين للتمييز هنا. -->
+    <string name="codec_ldac_hires" translatable="false">LDAC · Hi-Res 96 kHz</string>
+    <string name="codec_ldac" translatable="false">LDAC</string>
+    <string name="codec_a2dp_standard" translatable="false">AAC / SBC</string>
+    <string name="codec_aptx_adaptive" translatable="false">Snapdragon Sound · aptX Adaptive</string>
+    <string name="codec_le_lc3" translatable="false">LE Audio · LC3</string>
+    <string name="codec_hires_pcm" translatable="false">PCM Float · Hi-Res</string>
+    <string name="codec_standard_note">الوصلة تعمل بكوديك قياسي (AAC أو SBC) — خفّض BoostX رفع الهواء لتجنّب تضخيم تشويش الضغط في القمم العالية. فعّل LDAC من إعدادات المطوّر لاستعادة المدى الكامل.</string>
+
+    <!-- سماعات معروفة -->
+    <string name="earbud_detected">تم التعرّف على %s — التصحيح مضبوط لدرايفرها.</string>
+    <string name="earbud_generic">تصحيح عام لدرايفر ديناميكي 10 مم.</string>
+    <!-- %1$.1f = زمن دفعة الخرج المحلية بالمللي ثانية -->
+    <string name="latency_local_format">%1$s (الخرج المحلي، لا يشمل وصلة البلوتوث)</string>
+
+    <!-- الهامش المتاح — كم يتحمّل هذا المخرج من كسب، وما الذي يحدّده -->
+    <string name="headroom_format">%1$s · %2$s</string>
+    <string name="headroom_limited">محدود الذروة</string>
+    <string name="headroom_thermal">مُخفَّض، الجهاز ساخن</string>
+    <string name="headroom_unlimited_path">بلا محدِّد، مقيَّد</string>
+
+    <!-- إشعارات الخدمة -->
+    <string name="service_channel_name">خدمة صوت BoostX</string>
+    <string name="service_channel_desc">تُبقي تعزيز الصوت فعّالاً أثناء إطفاء الشاشة</string>
+    <string name="service_boost_active">التعزيز %s — نشط</string>
+    <string name="service_boost_and_enhance">التعزيز %1$s · %2$s — نشط</string>
+    <string name="service_enhance_only">التحسين مفعّل · %s</string>
+    <string name="service_boost_off">التعزيز متوقف — اضغط للإعداد</string>
+    <string name="service_stop">إيقاف</string>
+    <string name="service_running">● يعمل في الخلفية</string>
+    <string name="service_stopped">○ الخدمة متوقفة</string>
+
+    <!-- مربع الإعدادات السريعة -->
+    <string name="tile_off">متوقف</string>
+    <string name="tile_enhance_only">تحسين</string>
+
+    <!-- معلومات العتاد -->
+    <string name="dolby_active">دولبي أتموس ✓</string>
+    <string name="spatializer_active">الصوت المكاني ✓</string>
+    <string name="engine_label">المحرك: %s</string>
+
+    <string name="hardware_title">العتاد</string>
+    <string name="hardware_thermal_warning">الجهاز دافئ — تم خفض سقف التعزيز لحماية مضخّم الصوت.</string>
+    <string name="hardware_spatializer_note">الصوت المكاني للنظام مفعّل، وقد خفّض BoostX توسيعه الخاص لتفادي تشويش مركز الصورة الصوتية.</string>
+    <string name="hardware_multipoint_note">أكثر من سماعة بلوتوث متصلة (اتصال مزدوج). المعالجة تتبع المخرج الذي يشغّل الصوت فعلياً.</string>
+
+    <!-- ملفات الأجهزة -->
+    <string name="profile_loaded">%s — تم تحميل الملف الشخصي</string>
+    <string name="profile_none">%s — لا يوجد ملف محفوظ</string>
+    <string name="profile_saved">تم حفظ الملف الشخصي لـ %s</string>
+    <string name="save_profile">حفظ الملف</string>
+
+    <!-- تحسين البطارية -->
+    <string name="battery_opt_title">تحسين البطارية</string>
+    <string name="battery_opt_message">عطّل تحسين البطارية ليبقى BoostX نشطاً عند إطفاء الشاشة.</string>
+    <string name="settings_label">الإعدادات</string>
+    <string name="cancel_label">إلغاء</string>
 </resources>

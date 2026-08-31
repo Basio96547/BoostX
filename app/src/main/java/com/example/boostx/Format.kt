@@ -1,0 +1,41 @@
+package com.example.boostx
+
+import androidx.core.text.BidiFormatter
+import androidx.core.text.TextDirectionHeuristicsCompat
+import java.util.Locale
+
+/**
+ * Every number this app shows, formatted the same way.
+ *
+ * Two things have to hold on an Arabic interface full of untranslatable technical text:
+ *
+ *  - **One numbering system.** Half the screen is "48 kHz", "dB", "Snapdragon 888" — strings
+ *    that always carry Western digits. Letting the locale render *some* numbers in
+ *    Arabic-Indic digits puts both systems in one line. Asking for the `-u-nu-latn` locale
+ *    extension is not enough on its own: it does not survive every ROM's locale handling, so
+ *    the formatting is pinned to [Locale.US] here where nothing can drop it.
+ *
+ *  - **Correct direction.** A left-to-right run dropped raw into a right-to-left paragraph
+ *    gets reordered by the bidi algorithm — "48 kHz · 2ch" comes out as "kHz · 2ch 48".
+ *    Isolate marks fix the order without changing a character.
+ */
+object Format {
+
+    private val bidi: BidiFormatter = BidiFormatter.getInstance()
+
+    /** Isolates a left-to-right run so the surrounding Arabic cannot reorder it. */
+    fun ltr(value: String): String =
+        bidi.unicodeWrap(value, TextDirectionHeuristicsCompat.LTR)
+
+    /** Isolates a run of unknown direction, detecting which way it actually reads. */
+    fun auto(value: String): String = bidi.unicodeWrap(value)
+
+    fun percent(value: Float): String = ltr(String.format(Locale.US, "%.1f%%", value))
+
+    fun percent(value: Int): String = ltr(String.format(Locale.US, "%d%%", value))
+
+    /** Signed, because a gain of zero and a cut of zero should not look the same. */
+    fun db(value: Float): String = ltr(String.format(Locale.US, "%+.1f dB", value))
+
+    fun ms(value: Float): String = ltr(String.format(Locale.US, "%.1f ms", value))
+}

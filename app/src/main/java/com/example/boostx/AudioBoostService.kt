@@ -8,12 +8,14 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 
 class AudioBoostService : Service() {
 
@@ -48,6 +50,8 @@ class AudioBoostService : Service() {
         const val KEY_NOISE_GATE = "noise_gate_enabled"
         const val KEY_NORMALIZE = "normalize_enabled"
         const val KEY_CALL_BOOST = "call_boost_enabled"
+        const val KEY_EARBUD_PROFILE = "earbud_profile_enabled"
+        const val KEY_GAMING_MODE = "gaming_mode_enabled"
 
         /** Debounce window for UI-driven writes (notification refresh, slider-tick prefs). */
         private const val PERSIST_DEBOUNCE_MS = 400L
@@ -69,21 +73,21 @@ class AudioBoostService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                stopForeground(true)
-            }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         val savedPrefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        boostLevel = intent?.getFloatExtra(EXTRA_BOOST, savedPrefs.getFloat(KEY_BOOST, 0f)) ?: 0f
-        volumeLevel = intent?.getIntExtra(EXTRA_VOLUME, savedPrefs.getFloat(KEY_VOLUME, 100f).toInt()) ?: 100
+        // A START_STICKY relaunch hands us a null intent. Falling back to 0/100 there would
+        // silently wipe the user's boost every time the system restarted the service — the
+        // saved prefs are the fallback, not the defaults.
+        val savedBoost = savedPrefs.getFloat(KEY_BOOST, 0f)
+        val savedVolume = savedPrefs.getFloat(KEY_VOLUME, 100f).toInt()
+        boostLevel = intent?.getFloatExtra(EXTRA_BOOST, savedBoost) ?: savedBoost
+        volumeLevel = intent?.getIntExtra(EXTRA_VOLUME, savedVolume) ?: savedVolume
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundCompat()
 
         // Restore the saved voicing before the boost so the first frames are already shaped.
         audioController.setEnhanceEnabled(savedPrefs.getBoolean(KEY_ENHANCE, false))
@@ -96,6 +100,8 @@ class AudioBoostService : Service() {
         audioController.setNoiseGateEnabled(savedPrefs.getBoolean(KEY_NOISE_GATE, false))
         audioController.setNormalizeEnabled(savedPrefs.getBoolean(KEY_NORMALIZE, false))
         audioController.setCallBoostEnabled(savedPrefs.getBoolean(KEY_CALL_BOOST, false))
+        audioController.setEarbudProfileEnabled(savedPrefs.getBoolean(KEY_EARBUD_PROFILE, false))
+        audioController.setGamingModeEnabled(savedPrefs.getBoolean(KEY_GAMING_MODE, false))
         audioController.applyBoost(boostLevel)
         // applyBoost() migrates the legacy 0–100 scale and clamps to the safety ceiling —
         // read the real value back so the very first notification shows what's actually applied.
@@ -162,6 +168,16 @@ class AudioBoostService : Service() {
         prefs().edit().putBoolean(KEY_CALL_BOOST, enabled).apply()
     }
 
+    fun setEarbudProfileEnabled(enabled: Boolean) {
+        audioController.setEarbudProfileEnabled(enabled)
+        prefs().edit().putBoolean(KEY_EARBUD_PROFILE, enabled).apply()
+    }
+
+    fun setGamingModeEnabled(enabled: Boolean) {
+        audioController.setGamingModeEnabled(enabled)
+        prefs().edit().putBoolean(KEY_GAMING_MODE, enabled).apply()
+    }
+
     private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
 
     private fun savePrefs() {
@@ -188,6 +204,23 @@ class AudioBoostService : Service() {
         handler.postDelayed(notificationUpdateRunnable, PERSIST_DEBOUNCE_MS)
     }
 
+    /**
+     * From Android 10 the foreground type has to be named at start time as well as in the
+     * manifest, and from Android 14 a mismatch is a hard [IllegalArgumentException].
+     */
+    private fun startForegroundCompat() {
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+        )
+    }
+
     private fun buildNotification(): Notification {
         val openIntent = PendingIntent.getActivity(
             this, 0,
@@ -206,10 +239,10 @@ class AudioBoostService : Service() {
         val boostText = when {
             boostLevel > 0f && audioController.enhanceEnabled -> getString(
                 R.string.service_boost_and_enhance,
-                boostLevel,
+                Format.percent(boostLevel),
                 getString(audioController.preset.labelRes)
             )
-            boostLevel > 0f -> getString(R.string.service_boost_active, boostLevel)
+            boostLevel > 0f -> getString(R.string.service_boost_active, Format.percent(boostLevel))
             audioController.enhanceEnabled -> getString(
                 R.string.service_enhance_only,
                 getString(audioController.preset.labelRes)

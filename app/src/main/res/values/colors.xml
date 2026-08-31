@@ -4,4 +4,17 @@
     <color name="white">#FFFFFFFF</color>
     <color name="gray">#808080</color>
     <color name="neon_yellow">#CCFF00</color>
+
+    <!-- أسطح البطاقات: أفتح قليلاً من خلفية الشاشة لتفصل الأقسام دون خطوط -->
+    <color name="surface">#0F0F0F</color>
+    <color name="surface_outline">#1F1F1F</color>
+
+    <!-- درجات النص -->
+    <color name="text_secondary">#9A9A9A</color>
+    <color name="text_tertiary">#5C5C5C</color>
+
+    <!-- حالات التنبيه: تحذير (سخونة/كوديك) وخطر (تعزيز مرتفع) -->
+    <color name="accent_warning">#FFA500</color>
+    <color name="accent_danger">#F92672</color>
+    <color name="accent_dim">#666600</color>
 </resources>

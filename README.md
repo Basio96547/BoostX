@@ -18,6 +18,11 @@ BoostX is a minimal yet powerful sound enhancement tool that allows users to boo
 - Adjustable volume and boost sliders.
 - Boost slider has two modes, discrete (default) and continuous (gradual) control. 
 - Real-time audio insights displaying output device details.
+- Hardware-aware headroom: the boost ceiling is derived from the SoC tier, the output route
+  (wired, USB, Bluetooth, LE Audio, speaker, earpiece) and the live thermal state, and every
+  dB of it is held by a true-peak limiter.
+- Voicing presets including Ultra, plus clarity, depth, balance, noise gate and auto-loudness.
+- Stands down automatically when the system Spatial Audio is doing the widening.
 
 ## Screenshots
 
