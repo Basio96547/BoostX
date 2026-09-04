@@ -10,6 +10,19 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <!-- Android 14+ requires the microphone type to be held as its own permission -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+
+    <!--
+        System-wide playback processing needs each playing app's audio session id, which only
+        the audio service dump exposes. DUMP is signature|privileged|development; the
+        development flag is what lets `adb shell pm grant` hand it over without root. The app
+        cannot request it at runtime and works fine without it — that feature simply stays off.
+        See capture/ShellSetup.kt.
+    -->
+    <uses-permission android:name="android.permission.DUMP"
+        tools:ignore="ProtectedPermissions"/>
 
     <!-- Android 13+ drops the ongoing-service notification without this -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -51,6 +64,25 @@
             android:name=".AudioBoostService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
+
+        <!--
+            Live neural monitoring: microphone in, enhanced audio out, so it declares both
+            types. Not exported and not stickily restarted — nothing but an explicit user
+            action should ever open the microphone.
+        -->
+        <service
+            android:name=".ai.LiveEnhanceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback"/>
+
+        <!--
+            System-wide capture. Android 10+ only, which is why the class is @RequiresApi(Q);
+            below that AudioPlaybackCapture does not exist and the feature is hidden.
+        -->
+        <service
+            android:name=".capture.SystemAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
 
         <!-- Quick Settings tile for One UI notification panel -->
         <service

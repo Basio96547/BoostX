@@ -39,6 +39,37 @@ class AudioBoostService : Service() {
         const val EXTRA_VOLUME = "volume_level"
         const val ACTION_STOP = "com.example.boostx.STOP"
 
+        /**
+         * Sent by the neural monitor while it owns gain control. Playback auto-loudness and
+         * the monitor's own auto-gain would otherwise chase each other through the speaker —
+         * see `AudioController.setNormalizeSuspended`.
+         */
+        const val ACTION_NEURAL_ACTIVE = "com.example.boostx.NEURAL_ACTIVE"
+        const val ACTION_NEURAL_IDLE = "com.example.boostx.NEURAL_IDLE"
+
+        /**
+         * Sent by the system-wide capture service. Unlike the neural monitor, which only wants
+         * auto-loudness out of the way, capture mode takes over the whole signal path and the
+         * platform effects have to stand down completely — see
+         * `AudioController.setCaptureModeActive`.
+         */
+        const val ACTION_CAPTURE_ACTIVE = "com.example.boostx.CAPTURE_ACTIVE"
+        const val ACTION_CAPTURE_IDLE = "com.example.boostx.CAPTURE_IDLE"
+
+        /**
+         * True once the playback chain is up and holding effects.
+         *
+         * The neural monitor checks this before sending a handover intent: `startService` on a
+         * service that is not running *creates* it, and this one attaches the whole global
+         * effect chain in `onCreate`. Spinning that up as a side effect of a flag change —
+         * and leaving it running as a killable background service, with no foreground
+         * notification, because the handover branch returns before `startForeground` — would
+         * be a real bug rather than a tidy one.
+         */
+        @Volatile
+        var isActive: Boolean = false
+            private set
+
         const val PREFS = "BoostXPrefs"
         const val KEY_BOOST = "boost_value"
         const val KEY_VOLUME = "volume_value"
@@ -47,7 +78,6 @@ class AudioBoostService : Service() {
         const val KEY_PRESET = "preset_key"
         const val KEY_ENHANCE = "enhance_enabled"
         const val KEY_BALANCE = "balance_value"
-        const val KEY_NOISE_GATE = "noise_gate_enabled"
         const val KEY_NORMALIZE = "normalize_enabled"
         const val KEY_CALL_BOOST = "call_boost_enabled"
         const val KEY_EARBUD_PROFILE = "earbud_profile_enabled"
@@ -78,6 +108,28 @@ class AudioBoostService : Service() {
             return START_NOT_STICKY
         }
 
+        // Gain-control handover. Deliberately before the settings restore below: these arrive
+        // while the service is already up and must not re-run start-up, which would re-read
+        // prefs and stamp on whatever the user has changed since.
+        val handover = intent?.action
+        if (handover == ACTION_NEURAL_ACTIVE || handover == ACTION_NEURAL_IDLE ||
+            handover == ACTION_CAPTURE_ACTIVE || handover == ACTION_CAPTURE_IDLE
+        ) {
+            if (!isActive) {
+                // Raced with our own shutdown, or delivered to a fresh instance. There is no
+                // chain to suspend, so leave without becoming a background service.
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            when (handover) {
+                ACTION_NEURAL_ACTIVE -> audioController.setNormalizeSuspended(true)
+                ACTION_NEURAL_IDLE -> audioController.setNormalizeSuspended(false)
+                ACTION_CAPTURE_ACTIVE -> audioController.setCaptureModeActive(true)
+                ACTION_CAPTURE_IDLE -> audioController.setCaptureModeActive(false)
+            }
+            return START_STICKY
+        }
+
         val savedPrefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         // A START_STICKY relaunch hands us a null intent. Falling back to 0/100 there would
         // silently wipe the user's boost every time the system restarted the service — the
@@ -97,7 +149,6 @@ class AudioBoostService : Service() {
         audioController.applyClarity(savedPrefs.getInt(KEY_CLARITY, 0))
         audioController.applyDepth(savedPrefs.getInt(KEY_DEPTH, 0))
         audioController.applyBalance(savedPrefs.getInt(KEY_BALANCE, 0))
-        audioController.setNoiseGateEnabled(savedPrefs.getBoolean(KEY_NOISE_GATE, false))
         audioController.setNormalizeEnabled(savedPrefs.getBoolean(KEY_NORMALIZE, false))
         audioController.setCallBoostEnabled(savedPrefs.getBoolean(KEY_CALL_BOOST, false))
         audioController.setEarbudProfileEnabled(savedPrefs.getBoolean(KEY_EARBUD_PROFILE, false))
@@ -108,6 +159,7 @@ class AudioBoostService : Service() {
         boostLevel = audioController.boostLevel
         audioController.applyVolume(volumeLevel)
         updateNotification()
+        isActive = true
         return START_STICKY
     }
 
@@ -151,11 +203,6 @@ class AudioBoostService : Service() {
     fun applyBalance(value: Int) {
         audioController.applyBalance(value)
         putDebounced { putInt(KEY_BALANCE, value) }
-    }
-
-    fun setNoiseGateEnabled(enabled: Boolean) {
-        audioController.setNoiseGateEnabled(enabled)
-        prefs().edit().putBoolean(KEY_NOISE_GATE, enabled).apply()
     }
 
     fun setNormalizeEnabled(enabled: Boolean) {
@@ -281,6 +328,7 @@ class AudioBoostService : Service() {
     }
 
     override fun onDestroy() {
+        isActive = false
         // Flush anything still debounced rather than lose the last slider position.
         handler.removeCallbacksAndMessages(null)
         pendingEditor?.apply()

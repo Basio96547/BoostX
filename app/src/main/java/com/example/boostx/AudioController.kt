@@ -42,10 +42,6 @@ class AudioController(private val context: Context) {
         /** Balance at ±100 (hard left/right) attenuates the far channel by this many dB. */
         private const val BALANCE_MAX_CUT_DB = 30f
 
-        /** Noise gate tuned for spoken content — low enough to spare quiet room tone, not hiss. */
-        private const val NOISE_GATE_THRESHOLD_DB = -50f
-        private const val NOISE_GATE_EXPANDER_RATIO = 2f
-
         /** Auto-loudness target and bounds — see [onWaveformCaptured]. */
         private const val TARGET_LOUDNESS_DBFS = -20f
         private const val SILENCE_FLOOR_DBFS = -50f
@@ -185,10 +181,16 @@ class AudioController(private val context: Context) {
     /** -100 (hard left) .. 0 (center) .. 100 (hard right). Per-channel gain trim, DynamicsProcessing only. */
     var balance: Int = 0
         private set
-    var noiseGateEnabled: Boolean = false
-        private set
     var normalizeEnabled: Boolean = false
         private set
+
+    /** Set while the neural monitor owns gain control — see [setNormalizeSuspended]. */
+    var normalizeSuspended: Boolean = false
+        private set
+
+    /** Auto-loudness only acts when the user wants it *and* nothing else is holding gain. */
+    private val normalizeActive: Boolean
+        get() = normalizeEnabled && !normalizeSuspended && !captureModeActive
     var callBoostEnabled: Boolean = false
         private set
 
@@ -215,6 +217,20 @@ class AudioController(private val context: Context) {
     /** True while the A/B "hold to compare" control is pressed — mutes every effect without touching state. */
     var bypassed: Boolean = false
         private set
+
+    /** True while system-wide capture owns the signal path — see [setCaptureModeActive]. */
+    var captureModeActive: Boolean = false
+        private set
+
+    /**
+     * Every effect stage is gated on this rather than on [bypassed] alone.
+     *
+     * Two unrelated things want the platform chain silent — the compare button and capture mode
+     * — and they can overlap. Gating on either one individually meant releasing the compare
+     * button switched the whole chain back on underneath a capture session that was already
+     * processing the same audio in software.
+     */
+    private val effectsSuppressed: Boolean get() = bypassed || captureModeActive
 
     /** True once automatic retries are exhausted and the effects engine never attached. */
     var effectsFailed: Boolean = false
@@ -444,7 +460,7 @@ class AudioController(private val context: Context) {
      * quiet its average is, which is what keeps auto-loudness from squashing dynamic music.
      */
     private fun onWaveformCaptured(waveform: ByteArray) {
-        if (!normalizeEnabled || waveform.isEmpty()) return
+        if (!normalizeActive || waveform.isEmpty()) return
 
         var sumSquares = 0.0
         var peak = 0
@@ -575,14 +591,29 @@ class AudioController(private val context: Context) {
         applyAll()
     }
 
-    fun setNoiseGateEnabled(enabled: Boolean) {
-        noiseGateEnabled = enabled
-        applyAll()
-    }
-
     fun setNormalizeEnabled(enabled: Boolean) {
         normalizeEnabled = enabled
         if (!enabled) normalizationTrimDb = 0f
+        applyAll()
+    }
+
+    /**
+     * Holds auto-loudness off without forgetting that the user asked for it.
+     *
+     * The neural monitor already runs its own auto-gain over the enhanced signal, and its
+     * output is played back through this very chain. Leaving playback normalisation running
+     * on top means two loops chasing the same target through each other: each one's
+     * correction becomes the other's input, and the result audibly breathes. One of them has
+     * to yield, and it is this one — the neural stage is measuring speech it has just cleaned,
+     * which is the better signal to act on.
+     *
+     * Same shape as the Spatial Audio stand-down: suspend, do not switch off, so the user's
+     * own setting survives and comes back when monitoring stops.
+     */
+    fun setNormalizeSuspended(suspended: Boolean) {
+        if (normalizeSuspended == suspended) return
+        normalizeSuspended = suspended
+        normalizationTrimDb = 0f
         applyAll()
     }
 
@@ -604,6 +635,24 @@ class AudioController(private val context: Context) {
         if (enabled) {
             handler.post(callStatePoller)
         }
+    }
+
+    /**
+     * Stands the entire platform effect chain down while system-wide capture is running.
+     *
+     * In capture mode the audio is processed in software by
+     * [com.example.boostx.capture.PlaybackChain] *before* it reaches the output, so leaving
+     * these effects attached would voice and limit everything a second time. The chain also
+     * mutes other apps' sessions with `DynamicsProcessing`, and an app cannot sensibly use that
+     * API as a weapon against other sessions and as its own tone stage at the same time.
+     *
+     * Suspends rather than clears, so every saved parameter comes back untouched on stop.
+     */
+    fun setCaptureModeActive(active: Boolean) {
+        if (captureModeActive == active) return
+        captureModeActive = active
+        normalizationTrimDb = 0f
+        applyAll()
     }
 
     /** Press-and-hold "A/B compare" — mutes every effect without disturbing any saved parameter. */
@@ -703,7 +752,7 @@ class AudioController(private val context: Context) {
                 val totalGainDb = (boostGainDb + extraTrim)
                     .coerceIn(0f, HardwareProfile.UNLIMITED_PATH_MAX_DB)
                 setTargetGain((totalGainDb * 100).roundToInt())  // dB → mB
-                enabled = totalGainDb > 0.01f && !bypassed
+                enabled = totalGainDb > 0.01f && !effectsSuppressed
             } catch (_: Exception) {}
         }
     }
@@ -765,7 +814,7 @@ class AudioController(private val context: Context) {
             }
 
             dp.enabled = (boostLevel > 0f || toneStageActive || balance != 0 ||
-                abs(normalizationTrimDb) > 0.01f) && !bypassed
+                abs(normalizationTrimDb) > 0.01f) && !effectsSuppressed
         } catch (_: Exception) {}
     }
 
@@ -799,10 +848,12 @@ class AudioController(private val context: Context) {
             band.ratio = 1f + density * 3f
             band.threshold = -12f - density * 18f
             band.kneeWidth = 6f
-            // Off by default (-100 = never chew up reverb tails); the Noise Gate switch
-            // raises it for spoken content where background hiss is worth cutting.
-            band.noiseGateThreshold = if (noiseGateEnabled) NOISE_GATE_THRESHOLD_DB else -100f
-            band.expanderRatio = if (noiseGateEnabled) NOISE_GATE_EXPANDER_RATIO else 1f
+            // Held fully open. A threshold expander is the blunt, pre-neural way to chase a
+            // noise floor: it cannot tell hiss from a reverb tail or a quiet consonant, so it
+            // either does nothing or audibly chews the ends off words. Noise removal now
+            // belongs to the GTCRN stage in `ai/`, which decides per time-frequency bin.
+            band.noiseGateThreshold = -100f
+            band.expanderRatio = 1f
             band.preGain = 0f
             band.postGain = density * 2f
             mbc.setBand(i, band)
@@ -824,7 +875,7 @@ class AudioController(private val context: Context) {
                         gainMb.coerceIn(range[0].toInt(), range[1].toInt()).toShort()
                     )
                 }
-                eq.enabled = toneStageActive && !bypassed
+                eq.enabled = toneStageActive && !effectsSuppressed
             } catch (_: Exception) {}
         }
 
@@ -834,7 +885,7 @@ class AudioController(private val context: Context) {
                     val scale = if (onSpeaker) 0.35f else 1f
                     bb.setStrength((depth * 8 * scale).roundToInt().coerceIn(0, 1000).toShort())
                 }
-                bb.enabled = enhanceEnabled && depth > 0 && !bypassed
+                bb.enabled = enhanceEnabled && depth > 0 && !effectsSuppressed
             } catch (_: Exception) {}
         }
     }
@@ -875,14 +926,14 @@ class AudioController(private val context: Context) {
                 } catch (_: Exception) {}
             }
             if (v.strengthSupported) v.setStrength(strength.toShort())
-            v.enabled = enhanceEnabled && strength > 0 && !bypassed
+            v.enabled = enhanceEnabled && strength > 0 && !effectsSuppressed
         } catch (_: Exception) {}
     }
 
     private fun tickVisualizer() {
         try {
             visualizer?.enabled = false
-            if (boostLevel > 0f || enhanceEnabled || normalizeEnabled) visualizer?.enabled = true
+            if (boostLevel > 0f || enhanceEnabled || normalizeActive) visualizer?.enabled = true
         } catch (_: Exception) {}
     }
 

@@ -35,13 +35,74 @@
     <string name="balance_left_format">يسار %s</string>
     <string name="balance_right_format">يمين %s</string>
 
-    <!-- بوابة الضوضاء -->
-    <string name="noise_gate_label">بوابة الضوضاء</string>
-    <string name="noise_gate_hint">تقطع الهسهسة الخلفية تحت الكلام الهادئ — مناسبة للبودكاست والرسائل الصوتية.</string>
-
     <!-- ضبط الجهارة التلقائي -->
     <string name="normalize_label">الجهارة التلقائية</string>
     <string name="normalize_hint">توحّد القفزات في مستوى الصوت بين المقاطع والتطبيقات لحظياً، ضمن نفس سقف الأمان الخاص بالتعزيز.</string>
+
+    <!-- ═══ المحرك العصبي (GTCRN) ═══
+         يحلّ محل بوابة الضوضاء القديمة. الفرق أن البوابة كانت تقارن المستوى بعتبة واحدة،
+         بينما الشبكة تقرّر لكل خانة تردد/زمن على حدة. -->
+    <string name="neural_title">التنقية العصبية</string>
+    <string name="neural_hint">شبكة عصبية (23.7 ألف معامل) تفصل الكلام عن الضجيج لكل تردد على حدة، ثم تمرّ النتيجة على تحسين الصوت. تعمل على المايك والملفات — لا يسمح أندرويد باعتراض صوت التطبيقات الأخرى بدون روت.</string>
+
+    <!-- المراقبة الحية -->
+    <string name="neural_monitor_label">المراقبة الحية</string>
+    <string name="neural_monitor_hint">مايك ← تنقية عصبية ← سماعتك، بتأخير 16 ملّي ثانية. تمرّ عبر معادل BoostX وحمايته، وتوقف الجهارة التلقائية مؤقتاً كي لا يتنازع ضابطا كسب.</string>
+    <string name="neural_monitor_notification">المراقبة العصبية تعمل — المايك مفتوح</string>
+
+    <!-- تنقية ملف -->
+    <string name="neural_file_label">تنقية ملف</string>
+    <string name="neural_file_hint">أي صوت أو فيديو محفوظ على جهازك — محاضرة، رسالة صوتية، مقطع نزّلته. الخرج WAV أحادي 16 كيلوهرتز، وهو المعدل الذي تنتجه الشبكة فعلاً.</string>
+    <string name="neural_pick_file">اختر ملفاً</string>
+
+    <!-- الحالة -->
+    <string name="neural_engine_ready">المحرك جاهز · %s</string>
+    <string name="neural_engine_unavailable">المحرك غير متاح على هذا الجهاز — التحسين وحده يعمل.</string>
+    <string name="neural_measuring">جارٍ قياس أسرع معالج على جهازك…</string>
+    <!-- %1$s = اسم المعالج، %2$d = ميكروثانية لكل إطار، %3$d = ميزانية الإطار -->
+    <string name="neural_benchmark_format">%1$s · %2$d ميكروثانية للإطار (الميزانية %3$d)</string>
+    <string name="neural_remeasure">إعادة القياس</string>
+
+    <string name="neural_needs_headphones">وصّل سماعة أولاً — التشغيل على سماعة الجهاز يعيد الصوت إلى المايك ويسبّب صفيراً.</string>
+    <string name="neural_needs_permission">يحتاج إذن المايكروفون.</string>
+    <string name="neural_failed">تعذّر فتح مسار الصوت.</string>
+    <!-- %1$s = مدة الصوت بالثواني، %2$s = أضعاف السرعة مقابل الزمن الحقيقي -->
+    <string name="neural_file_done">تمّت التنقية · %1$s ثانية بسرعة %2$s×</string>
+    <string name="neural_file_progress">جارٍ التنقية… %d٪</string>
+    <string name="neural_file_failed">تعذّرت قراءة هذا الملف.</string>
+
+    <!-- قناة إشعار المحرك العصبي -->
+    <string name="neural_channel_name">التنقية العصبية</string>
+    <string name="neural_channel_desc">تُبقي المراقبة الحية تعمل أثناء إطفاء الشاشة</string>
+
+    <!-- ═══ المعالجة الشاملة: كل التطبيقات بما فيها يوتيوب ═══
+         تعمل بكتم جلسة كل تطبيق عند المصدر ثم تشغيل النسخة المعالجة. هذا هو المسار
+         الوحيد بلا روت، وكلفته تأخير مسموع وإعداد ADB لمرة واحدة. -->
+    <string name="capture_title">المعالجة الشاملة</string>
+    <string name="capture_hint">تعالج صوت كل التطبيقات — يوتيوب، الألعاب، أي مشغّل. تكتم صوت التطبيق عند مصدره ثم تشغّل نسخة معالجة مكانه، فلا تسمع الصوتين معاً.</string>
+    <string name="capture_label">تفعيل المعالجة الشاملة</string>
+    <string name="capture_warning">يضيف تأخيراً: الصوت يتأخّر قليلاً عن الصورة. للموسيقى غير ملحوظ، وللفيديو قد يزعجك. المعادل والتعزيز والمحدّد تنتقل إلى المعالجة البرمجية، وتتوقف مؤثرات النظام تلقائياً.</string>
+    <string name="capture_notification">المعالجة الشاملة تعمل</string>
+
+    <!-- الإعداد لمرة واحدة -->
+    <string name="capture_setup_title">إعداد مطلوب لمرة واحدة</string>
+    <string name="capture_setup_hint">أندرويد لا يمنح هذه الصلاحيات للتطبيقات مباشرة. شغّل الأوامر التالية عبر ADB من الحاسوب، أو عبر Shizuku من الجهاز نفسه. تبقى فعّالة بعد إعادة التشغيل.</string>
+    <string name="capture_copy_commands">نسخ الأوامر</string>
+    <string name="capture_copied">تم نسخ الأوامر</string>
+    <string name="capture_setup_done">الإعداد مكتمل ✓</string>
+    <!-- %s = قائمة ما ينقص -->
+    <string name="capture_setup_missing">ينقص: %s</string>
+
+    <string name="capture_needs_setup">الإعداد غير مكتمل — شغّل الأوامر أدناه أولاً.</string>
+    <string name="capture_no_projection">تعذّر الحصول على إذن التقاط الصوت.</string>
+    <string name="capture_failed">تعذّر فتح مسار الالتقاط.</string>
+    <!-- %1$d = التأخير بالمللي ثانية، %2$d = عدد التطبيقات المعالَجة -->
+    <string name="capture_running_format">يعمل · تأخير %1$d ملّي · %2$d تطبيق</string>
+    <string name="capture_running_none">يعمل · لا يوجد تطبيق يشغّل صوتاً الآن</string>
+    <string name="capture_blocked_note">تطبيقات تحجب الالتقاط (سبوتيفاي، كروم) تبقى بلا معالجة — لا تُكتم، كي لا تصمت.</string>
+
+    <string name="capture_channel_name">المعالجة الشاملة</string>
+    <string name="capture_channel_desc">تُبقي معالجة صوت كل التطبيقات فعّالة</string>
 
     <!-- تعزيز المكالمات -->
     <string name="call_boost_label">تعزيز المكالمات</string>

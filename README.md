@@ -21,8 +21,35 @@ BoostX is a minimal yet powerful sound enhancement tool that allows users to boo
 - Hardware-aware headroom: the boost ceiling is derived from the SoC tier, the output route
   (wired, USB, Bluetooth, LE Audio, speaker, earpiece) and the live thermal state, and every
   dB of it is held by a true-peak limiter.
-- Voicing presets including Ultra, plus clarity, depth, balance, noise gate and auto-loudness.
+- Voicing presets including Ultra, plus clarity, depth, balance and auto-loudness.
 - Stands down automatically when the system Spatial Audio is doing the widening.
+- Neural speech enhancement (GTCRN, 23.7 K parameters) for live microphone monitoring and for
+  cleaning up audio and video files already on the device. The execution provider is chosen by
+  benchmarking XNNPACK, NNAPI and CPU on the phone itself rather than by assumption.
+- System-wide processing of every app's playback — YouTube, games, any player — without root.
+
+### System-wide capture
+
+Android hands an app a *copy* of another app's playback, never the stream itself, so a
+processed version would normally play on top of the untouched original. BoostX closes that gap
+the way [RootlessJamesDSP](https://github.com/timschneeb/RootlessJamesDSP) does: it reads each
+playing app's audio session id from the audio service dump, attaches a `DynamicsProcessing`
+effect to that session to silence it at source, and plays back the processed copy in its place.
+The voicing, boost and limiter move into software for the duration, and the platform effect
+chain stands down so nothing is processed twice.
+
+The costs are real and the app states them in the UI rather than burying them:
+
+- **A one-time shell grant per device**, over ADB or Shizuku. `android.permission.DUMP` is
+  `signature|privileged|development`, and it is the `development` flag that makes `pm grant`
+  able to hand it over without root. It survives reboots.
+- **Added latency.** Audio lags video; least noticeable on music, most on film.
+- **Apps that opt out of playback capture stay unprocessed** (Spotify, Chrome). They are
+  deliberately *not* muted — muting an app whose audio cannot be captured would simply make it
+  silent.
+
+The neural stage does not run on this path. GTCRN is a 16 kHz monaural speech model; on music
+or film it would collapse the stereo image and suppress anything it did not read as speech.
 
 ## Screenshots
 
@@ -45,6 +72,12 @@ For now, the latest APK can be downloaded from [Releases](https://github.com/Aum
 - Kotlin and Jetpack Compose.
 - Android AudioManager and LoudnessEnhancer API for audio processing.
 - Material 3 Components for consistent theming.
+- ONNX Runtime for on-device inference, with [GTCRN](https://github.com/Xiaobin-Rong/gtcrn)
+  (MIT) as the speech-enhancement model. Attribution ships in the APK at
+  `assets/MODEL_LICENSE.txt`.
+
+The runtime's native library is arm64-v8a only and accounts for essentially all of the ~36 MB
+install size; the model itself is 535 KB.
 
 ### How to Contribute
 

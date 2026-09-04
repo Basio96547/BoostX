@@ -36,6 +36,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
+import com.example.boostx.ai.NeuralPanel
+import com.example.boostx.capture.CapturePanel
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -50,6 +52,15 @@ class MainActivity : AppCompatActivity() {
         private const val GRADUAL_STEP = 0.5f
     }
 
+    /**
+     * The neural card owns its own views, worker thread and service polling — this activity
+     * only forwards lifecycle to it.
+     */
+    private val neuralPanel = NeuralPanel(this)
+
+    /** System-wide capture: setup state, the shell commands, and the on/off switch. */
+    private val capturePanel = CapturePanel(this)
+
     private lateinit var boostSlider: Slider
     private lateinit var volumeSlider: Slider
     private lateinit var claritySlider: Slider
@@ -58,7 +69,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gradualBoostSwitch: MaterialSwitch
     private lateinit var bootStartSwitch: MaterialSwitch
     private lateinit var enhanceSwitch: MaterialSwitch
-    private lateinit var noiseGateSwitch: MaterialSwitch
     private lateinit var normalizeSwitch: MaterialSwitch
     private lateinit var callBoostSwitch: MaterialSwitch
     private lateinit var earbudModeSwitch: MaterialSwitch
@@ -66,7 +76,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var earbudModeText: TextView
     private lateinit var gamingModeText: TextView
     private lateinit var earbudModeHint: TextView
-    private lateinit var noiseGateText: TextView
     private lateinit var normalizeText: TextView
     private lateinit var callBoostText: TextView
     private lateinit var bootStartText: TextView
@@ -185,6 +194,11 @@ class MainActivity : AppCompatActivity() {
         setupSliders()
         loadSavedState()
         checkBatteryOptimizations()
+
+        // Must be attached from onCreate: it registers an activity result for the file picker,
+        // and that is only legal before the activity reaches STARTED.
+        neuralPanel.attach()
+        capturePanel.attach()
     }
 
     private fun bindViews() {
@@ -196,7 +210,6 @@ class MainActivity : AppCompatActivity() {
         gradualBoostSwitch = findViewById(R.id.gradualBoostSwitch)
         bootStartSwitch = findViewById(R.id.bootStartSwitch)
         enhanceSwitch = findViewById(R.id.enhanceSwitch)
-        noiseGateSwitch = findViewById(R.id.noiseGateSwitch)
         normalizeSwitch = findViewById(R.id.normalizeSwitch)
         callBoostSwitch = findViewById(R.id.callBoostSwitch)
         earbudModeSwitch = findViewById(R.id.earbudModeSwitch)
@@ -204,7 +217,6 @@ class MainActivity : AppCompatActivity() {
         earbudModeText = findViewById(R.id.earbudModeText)
         gamingModeText = findViewById(R.id.gamingModeText)
         earbudModeHint = findViewById(R.id.earbudModeHint)
-        noiseGateText = findViewById(R.id.noiseGateText)
         normalizeText = findViewById(R.id.normalizeText)
         callBoostText = findViewById(R.id.callBoostText)
         bootStartText = findViewById(R.id.bootStartText)
@@ -282,11 +294,6 @@ class MainActivity : AppCompatActivity() {
             audioService?.setEnhanceEnabled(isChecked)
         }
 
-        noiseGateSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleAccentSwitch(noiseGateSwitch, noiseGateText, isChecked)
-            audioService?.setNoiseGateEnabled(isChecked)
-        }
-
         normalizeSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleAccentSwitch(normalizeSwitch, normalizeText, isChecked)
             audioService?.setNormalizeEnabled(isChecked)
@@ -333,7 +340,6 @@ class MainActivity : AppCompatActivity() {
         val savedDepth = prefs.getInt(AudioBoostService.KEY_DEPTH, 0)
         val savedBalance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0)
         val savedEnhance = prefs.getBoolean(AudioBoostService.KEY_ENHANCE, false)
-        val savedNoiseGate = prefs.getBoolean(AudioBoostService.KEY_NOISE_GATE, false)
         val savedNormalize = prefs.getBoolean(AudioBoostService.KEY_NORMALIZE, false)
         val savedCallBoost = prefs.getBoolean(AudioBoostService.KEY_CALL_BOOST, false)
         val savedPreset = AudioController.Preset.fromKey(
@@ -348,12 +354,6 @@ class MainActivity : AppCompatActivity() {
 
         enhanceSwitch.isChecked = savedEnhance
         handleEnhanceSwitch(savedEnhance)
-
-        // Self-heal a stale "noise gate on, enhance off" combo — the gate has no effect
-        // without Enhance, so don't restore it as checked in a state where it's inert.
-        val restoredNoiseGate = savedNoiseGate && savedEnhance
-        noiseGateSwitch.isChecked = restoredNoiseGate
-        handleAccentSwitch(noiseGateSwitch, noiseGateText, restoredNoiseGate)
 
         normalizeSwitch.isChecked = savedNormalize
         handleAccentSwitch(normalizeSwitch, normalizeText, savedNormalize)
@@ -429,11 +429,21 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         handler.post(deviceInfoRunnable)
+        neuralPanel.onResume()
+        capturePanel.onResume()
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(deviceInfoRunnable)
+        neuralPanel.onPause()
+        capturePanel.onPause()
+    }
+
+    override fun onDestroy() {
+        neuralPanel.onDestroy()
+        capturePanel.onDestroy()
+        super.onDestroy()
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -558,15 +568,9 @@ class MainActivity : AppCompatActivity() {
         // Controls stay visible when off so the panel does not jump around — just inert.
         enhancePanel.alpha = if (isChecked) 1f else 0.35f
         setPanelEnabled(enhancePanel, isChecked)
-
-        // Noise Gate lives inside the MBC stage, which Enhance also gates off — keep the
-        // switch honest instead of leaving it checked while it silently does nothing.
-        if (!isChecked && noiseGateSwitch.isChecked) {
-            noiseGateSwitch.isChecked = false
-        }
     }
 
-    /** Shared on/off styling for the simple accent switches (noise gate, auto-loudness, call boost). */
+    /** Shared on/off styling for the simple accent switches (auto-loudness, call boost). */
     private fun handleAccentSwitch(switch: MaterialSwitch, label: TextView, isChecked: Boolean) {
         val active = "#CCFF00".toColorInt()
         switch.thumbTintList = ColorStateList.valueOf(if (isChecked) active else Color.GRAY)

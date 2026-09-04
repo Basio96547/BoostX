@@ -1,0 +1,54 @@
+BoostX ships one third-party machine-learning model. BoostX itself is GPL-3.0; the
+model below is MIT, which GPL-3.0 permits redistributing, provided this notice
+travels with it. That is what this file is for — it is packaged inside the APK.
+
+================================================================================
+gtcrn_simple.onnx
+================================================================================
+
+GTCRN — "Grouped Temporal Convolutional Recurrent Network", an ultra-lightweight
+speech enhancement model (23.7 K parameters, ~33 MMAC/s).
+
+Upstream:  https://github.com/Xiaobin-Rong/gtcrn
+File:      stream/onnx_models/gtcrn_simple.onnx
+Size:      535,190 bytes
+SHA-256:   b4718df6228e7bdf1a8a435cf98f838636eb2fd331acabf86ba87c5192ebcb87
+
+Paper:     Xiaobin Rong et al., "GTCRN: A Speech Enhancement Model Requiring
+           Ultralow Computational Resources", ICASSP 2024.
+
+The checkpoint this ONNX file was exported from was trained on the DNS3 corpus.
+It is a 16 kHz monaural SPEECH model: it expects one STFT frame at a time
+(n_fft 512, hop 256, sqrt-Hann window) and is not a music or general-audio
+enhancer.
+
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2024 Rong Xiaobin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+ONNX Runtime (com.microsoft.onnxruntime:onnxruntime-android)
+================================================================================
+
+The inference runtime is also MIT licensed.
+Upstream: https://github.com/microsoft/onnxruntime/blob/main/LICENSE

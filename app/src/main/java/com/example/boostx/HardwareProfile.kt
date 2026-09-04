@@ -90,32 +90,24 @@ class HardwareProfile(private val context: Context) {
         /**
          * Flagship-class boards. Keyed on the platform code name because [Build.SOC_MODEL]
          * only exists from API 31 and OEMs are inconsistent about what they put in it.
+         *
+         * Snapdragon only. This build targets two devices — Galaxy S21 (`lahaina`) and
+         * Galaxy S25 Ultra (`sun`) — and the whole engine is now built on that assumption:
+         * `abiFilters` is arm64-v8a alone, and the neural stage benchmarks a Hexagon NPU it
+         * knows is present. Non-Qualcomm boards used to be listed here too; they only ever fed
+         * a display label, and keeping them implied a breadth of support the rest of the code
+         * no longer has. Anything unrecognised still falls through to
+         * [Tier.MAINSTREAM] and its conservative ceiling, which is the correct answer for a
+         * chip nobody tested.
          */
         private val FLAGSHIP_BOARDS = mapOf(
-            // Qualcomm
             "lahaina" to "Snapdragon 888",
             "taro" to "Snapdragon 8 Gen 1",
             "waipio" to "Snapdragon 8 Gen 1",
             "kalama" to "Snapdragon 8 Gen 2",
             "pineapple" to "Snapdragon 8 Gen 3",
             "sun" to "Snapdragon 8 Elite",
-            "kaanapali" to "Snapdragon 8 Elite Gen 5",
-            // Samsung Exynos
-            "exynos2100" to "Exynos 2100",
-            "s5e9925" to "Exynos 2200",
-            "s5e9935" to "Exynos 2300",
-            "s5e9945" to "Exynos 2400",
-            "s5e9955" to "Exynos 2500",
-            // Google Tensor
-            "gs101" to "Tensor G1",
-            "gs201" to "Tensor G2",
-            "zuma" to "Tensor G3",
-            "zumapro" to "Tensor G4",
-            // MediaTek Dimensity flagships
-            "mt6983" to "Dimensity 9000",
-            "mt6985" to "Dimensity 9200",
-            "mt6989" to "Dimensity 9300",
-            "mt6991" to "Dimensity 9400"
+            "kaanapali" to "Snapdragon 8 Elite Gen 5"
         )
 
         /**
