@@ -46,6 +46,7 @@ internal class SessionMuter(private val ownUid: Int) {
     }
 
     private val muted = HashMap<Int, DynamicsProcessing>()
+    private val scheduler = MuteScheduler()
 
     /** Raised when another app takes control of a session's effects and the mute is lost. */
     var onSessionLost: ((sessionId: Int) -> Unit)? = null
@@ -55,20 +56,23 @@ internal class SessionMuter(private val ownUid: Int) {
 
     /**
      * Brings the held mutes in line with [sessions]: attaches to anything new and eligible,
-     * releases anything that has stopped playing.
+     * releases anything that has been gone long enough to mean it.
+     *
+     * Playback state is deliberately *not* a filter. A paused session is muted just like a
+     * playing one, because the alternative is unmuting between two tracks and re-muting a scan
+     * later — audible as a burst of raw audio. [MuteScheduler] handles the same problem for
+     * sessions that briefly vanish from a dump.
      */
     fun sync(sessions: List<SessionScanner.Session>) {
-        val wanted = sessions
+        val eligible = sessions
             .filter { it.captureAllowed && it.uid != ownUid }
             .associateBy { it.sessionId }
 
-        for (sessionId in muted.keys.toList()) {
-            if (sessionId !in wanted) release(sessionId)
-        }
+        val plan = scheduler.plan(eligible.keys, muted.keys.toSet())
 
-        for ((sessionId, session) in wanted) {
-            if (sessionId in muted) continue
-            attach(sessionId, session.packageName)
+        for (sessionId in plan.release) release(sessionId)
+        for (sessionId in plan.attach) {
+            attach(sessionId, eligible[sessionId]?.packageName ?: sessionId.toString())
         }
     }
 
@@ -125,5 +129,6 @@ internal class SessionMuter(private val ownUid: Int) {
     /** Restores every muted session. Must run before the service goes away. */
     fun releaseAll() {
         for (sessionId in muted.keys.toList()) release(sessionId)
+        scheduler.reset()
     }
 }
