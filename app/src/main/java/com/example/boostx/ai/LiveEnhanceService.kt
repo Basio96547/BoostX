@@ -132,22 +132,31 @@ class LiveEnhanceService : Service() {
             shutdown()
             return START_NOT_STICKY
         }
+        // startForeground FIRST, before any check that might refuse the start.
+        //
+        // The framework gives a service started with startForegroundService() a few seconds to
+        // call startForeground(), and missing that deadline is not a warning — it throws
+        // ForegroundServiceDidNotStartInTimeException and kills the process. Calling stopSelf()
+        // instead does not excuse it. This service refuses to start whenever headphones are
+        // not connected, which is the common case, so every one of those refusals used to take
+        // the whole app down with it.
+        startForegroundCompat()
+
         if (worker != null) return START_NOT_STICKY
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             status = Status.NEEDS_PERMISSION
-            stopSelf()
+            stopWithoutNotification()
             return START_NOT_STICKY
         }
         if (!headphonesConnected()) {
             status = Status.NEEDS_HEADPHONES
-            stopSelf()
+            stopWithoutNotification()
             return START_NOT_STICKY
         }
 
-        startForegroundCompat()
         suspendPlaybackNormalisation(true)
 
         keepRunning = true
@@ -354,6 +363,18 @@ class LiveEnhanceService : Service() {
                 )
             )
         }
+    }
+
+    /**
+     * Leaves after a refused start, taking the notification with it.
+     *
+     * Paired with the unconditional [startForegroundCompat] above: the service has to become
+     * foreground to satisfy the framework, so it also has to drop that state explicitly rather
+     * than leaving a notification for a session that never began.
+     */
+    private fun stopWithoutNotification() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun shutdown() {

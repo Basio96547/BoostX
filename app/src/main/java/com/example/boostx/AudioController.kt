@@ -47,7 +47,20 @@ class AudioController(private val context: Context) {
         private const val SILENCE_FLOOR_DBFS = -50f
         private const val NORMALIZE_RAW_TRIM_LIMIT_DB = 10f
         private const val NORMALIZE_MAX_CUT_DB = 12f
-        private const val NORMALIZE_SMOOTHING = 0.06f
+        /**
+         * How fast auto-loudness tracks the material, as a fraction of the remaining error per
+         * waveform capture. The tap runs at about 10 Hz, so 0.06 is a time constant of roughly
+         * 1.7 seconds — long enough that a quiet passage stayed quiet for most of its length
+         * before the gain caught up.
+         *
+         * Deliberately asymmetric now. Coming *up* is what the listener is waiting for, so it
+         * is four times quicker (~0.4 s); going back down stays slow, because that direction is
+         * where a fast leveller starts pumping — every loud transient would duck the material
+         * behind it. The peak-headroom cap in [onWaveformCaptured] still bounds how far up it
+         * can go, so quicker does not mean louder.
+         */
+        private const val NORMALIZE_RISE_SMOOTHING = 0.25f
+        private const val NORMALIZE_FALL_SMOOTHING = 0.06f
         private const val NORMALIZE_REPUSH_THRESHOLD_DB = 0.2f
 
         /**
@@ -478,7 +491,14 @@ class AudioController(private val context: Context) {
 
         val peakDbfs = if (peak > 0) (20 * log10(peak / 128.0)).toFloat() else -96f
 
-        smoothedLoudnessDbfs += (dbfs - smoothedLoudnessDbfs) * NORMALIZE_SMOOTHING
+        // Quieter than we thought means the trim is about to go up — that is the direction the
+        // listener is waiting on, so track it fast. The other direction stays slow.
+        val smoothing = if (dbfs < smoothedLoudnessDbfs) {
+            NORMALIZE_RISE_SMOOTHING
+        } else {
+            NORMALIZE_FALL_SMOOTHING
+        }
+        smoothedLoudnessDbfs += (dbfs - smoothedLoudnessDbfs) * smoothing
 
         // How far the peak still is from the ceiling caps any upward correction.
         val availableHeadroomDb = (PEAK_HEADROOM_FLOOR_DBFS - peakDbfs).coerceAtLeast(0f)

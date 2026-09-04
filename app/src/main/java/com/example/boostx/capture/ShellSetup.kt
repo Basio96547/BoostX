@@ -21,8 +21,12 @@ import androidx.core.content.ContextCompat
  *  - **`PROJECT_MEDIA` app-op** — pre-approves MediaProjection. Without it Android 14+ puts a
  *    consent dialog in front of *every* start, which for a background audio service is not a
  *    prompt so much as a wall.
- *  - **`SYSTEM_ALERT_WINDOW` app-op** — lets the capture service restart itself from the
- *    background when playback moves to a new app.
+ *
+ * `SYSTEM_ALERT_WINDOW` used to be asked for here as well, copied from the upstream project
+ * that inspired this. It is not needed: that project uses it to restart capture from the
+ * background, whereas here the session is always started from the activity, in the foreground.
+ * It was also refused — One UI leaves the op at `default` no matter what `appops set` says — so
+ * it was asking the user to run a command that did nothing for a capability nothing used.
  */
 internal object ShellSetup {
 
@@ -31,17 +35,15 @@ internal object ShellSetup {
 
     data class State(
         val hasDump: Boolean,
-        val hasProjectMedia: Boolean,
-        val hasOverlay: Boolean
+        val hasProjectMedia: Boolean
     ) {
-        val isComplete: Boolean get() = hasDump && hasProjectMedia && hasOverlay
+        val isComplete: Boolean get() = hasDump && hasProjectMedia
     }
 
     fun state(context: Context): State = State(
         hasDump = ContextCompat.checkSelfPermission(context, Manifest.permission.DUMP) ==
             PackageManager.PERMISSION_GRANTED,
-        hasProjectMedia = isAppOpAllowed(context, OP_PROJECT_MEDIA),
-        hasOverlay = android.provider.Settings.canDrawOverlays(context)
+        hasProjectMedia = isAppOpAllowed(context, OP_PROJECT_MEDIA)
     )
 
     /**
@@ -55,8 +57,7 @@ internal object ShellSetup {
         val pkg = context.packageName
         return buildString {
             appendLine("pm grant $pkg android.permission.DUMP")
-            appendLine("appops set $pkg PROJECT_MEDIA allow")
-            append("appops set $pkg SYSTEM_ALERT_WINDOW allow")
+            append("appops set $pkg PROJECT_MEDIA allow")
         }
     }
 

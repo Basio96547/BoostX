@@ -69,6 +69,19 @@ class SystemAudioService : Service() {
         /** How often the session list is re-read so newly started apps get muted. */
         private const val RESCAN_INTERVAL_MS = 1000L
 
+        /** Granularity of the scanner's sleep, so shutdown does not wait out a whole interval. */
+        private const val SHUTDOWN_POLL_MS = 50L
+
+        /**
+         * Buffer depth, in device bursts, for both the capture and the playback side.
+         *
+         * Deliberately generous. This path is not a low-latency path and cannot be made into
+         * one — the audio has already been through a capture round trip before this code sees
+         * it — so trading a few more milliseconds for room to absorb a scheduling hiccup is
+         * free. Running it tight only buys dropouts.
+         */
+        private const val BUFFER_BURSTS = 8
+
         private const val DEFAULT_SAMPLE_RATE = 48000
         private const val DEFAULT_FRAMES_PER_BURST = 256
         private const val CHANNELS = 2
@@ -131,11 +144,19 @@ class SystemAudioService : Service() {
             shutdown()
             return START_NOT_STICKY
         }
+        // Foreground first, unconditionally, for two independent reasons. From Android 10 a
+        // MediaProjection cannot be obtained until the service is already foreground with the
+        // mediaProjection type declared — and separately, a service started with
+        // startForegroundService() that returns without calling startForeground() is killed
+        // with ForegroundServiceDidNotStartInTimeException, stopSelf() notwithstanding. Every
+        // refusal below therefore has to happen *after* this line.
+        startForegroundCompat()
+
         if (worker != null) return START_NOT_STICKY
 
         if (!ShellSetup.state(this).hasDump) {
             status = Status.NEEDS_SETUP
-            stopSelf()
+            stopWithoutNotification()
             return START_NOT_STICKY
         }
 
@@ -144,13 +165,9 @@ class SystemAudioService : Service() {
         val resultData = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         if (resultData == null) {
             status = Status.NO_PROJECTION
-            stopSelf()
+            stopWithoutNotification()
             return START_NOT_STICKY
         }
-
-        // Foreground first: from Android 10 a MediaProjection cannot be obtained until the
-        // service is already foreground with the mediaProjection type declared.
-        startForegroundCompat()
 
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = try {
@@ -163,8 +180,7 @@ class SystemAudioService : Service() {
         val activeProjection = projection
         if (activeProjection == null) {
             status = Status.NO_PROJECTION
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopWithoutNotification()
             return START_NOT_STICKY
         }
         activeProjection.registerCallback(projectionCallback, handler)
@@ -185,6 +201,7 @@ class SystemAudioService : Service() {
 
         var record: AudioRecord? = null
         var track: AudioTrack? = null
+        var scanner: Thread? = null
         val muter = SessionMuter(Process.myUid())
         val sampleRate = nativeSampleRate()
         val framesPerBurst = nativeFramesPerBurst()
@@ -197,19 +214,21 @@ class SystemAudioService : Service() {
             record.startRecording()
             track.play()
 
-            latencyMs = (framesPerBurst * 4 * 1000) / sampleRate
+            latencyMs = (framesPerBurst * BUFFER_BURSTS * 1000) / sampleRate
+
+            // Session discovery runs on its own thread, and that is not a nicety.
+            //
+            // A scan spawns two `dumpsys` processes and parses well over a hundred kilobytes of
+            // text. Doing that between two record/write calls — which is where it started out —
+            // stalls the audio loop for far longer than one buffer period, once a second, and
+            // it is plainly audible as a stutter on the beat of the rescan interval. The audio
+            // thread now does nothing but read, process and write.
+            scanner = Thread({ scanLoop(muter) }, "BoostX-SessionScan").apply { start() }
 
             val frames = framesPerBurst
             val buffer = FloatArray(frames * CHANNELS)
-            var lastScan = 0L
 
             while (keepRunning) {
-                val now = System.currentTimeMillis()
-                if (now - lastScan >= RESCAN_INTERVAL_MS) {
-                    lastScan = now
-                    syncMutes(muter)
-                }
-
                 val read = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                 if (read <= 0) {
                     if (read == AudioRecord.ERROR_DEAD_OBJECT ||
@@ -225,6 +244,10 @@ class SystemAudioService : Service() {
             Log.e(TAG, "capture loop failed", e)
             status = Status.FAILED
         } finally {
+            keepRunning = false
+            // Join before releasing: the scanner thread is the only one that touches the muter,
+            // and unmuting underneath it would race with a sync already in flight.
+            scanner?.join(2000)
             // Unmute before anything else: every other cleanup failure leaves the user with a
             // working phone, but a session left muted leaves them with a silent one.
             muter.releaseAll()
@@ -236,6 +259,23 @@ class SystemAudioService : Service() {
             isRunning = false
             latencyMs = 0
             stopSelf()
+        }
+    }
+
+    /**
+     * Rescans on its own thread until the session ends.
+     *
+     * Sleeps in short steps rather than one long one so that stopping the service is prompt
+     * instead of waiting out a full interval before the mutes are released.
+     */
+    private fun scanLoop(muter: SessionMuter) {
+        while (keepRunning) {
+            syncMutes(muter)
+            var slept = 0L
+            while (keepRunning && slept < RESCAN_INTERVAL_MS) {
+                Thread.sleep(SHUTDOWN_POLL_MS)
+                slept += SHUTDOWN_POLL_MS
+            }
         }
     }
 
@@ -324,7 +364,9 @@ class SystemAudioService : Service() {
 
         return AudioRecord.Builder()
             .setAudioFormat(format)
-            .setBufferSizeInBytes(max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * 4))
+            .setBufferSizeInBytes(
+                max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * BUFFER_BURSTS)
+            )
             .setAudioPlaybackCaptureConfig(config)
             .build()
     }
@@ -345,12 +387,18 @@ class SystemAudioService : Service() {
             sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT
         )
 
+        // No PERFORMANCE_MODE_LOW_LATENCY here, unlike the microphone monitor. That mode pins
+        // the track to the smallest buffer the device will grant, which is the wrong trade on
+        // this path: the audio has already been through a capture round trip, so a couple more
+        // milliseconds change nothing a listener can hear, while the extra room is the
+        // difference between riding out a scheduling hiccup and dropping a buffer.
         return AudioTrack.Builder()
             .setAudioAttributes(attributes)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * 4))
+            .setBufferSizeInBytes(
+                max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * BUFFER_BURSTS)
+            )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
     }
 
@@ -377,6 +425,17 @@ class SystemAudioService : Service() {
                 )
             )
         }
+    }
+
+    /**
+     * Leaves after a refused start, taking the notification with it. Paired with the
+     * unconditional [startForegroundCompat] above — the service must become foreground to
+     * satisfy the framework, so it must also drop that state rather than leave a notification
+     * for a session that never began.
+     */
+    private fun stopWithoutNotification() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun shutdown() {
