@@ -45,6 +45,8 @@ class SessionScannerTest {
         assertEquals(10123, youtube.uid)
         assertEquals("USAGE_MEDIA", youtube.usage)
         assertEquals("CONTENT_TYPE_MOVIE", youtube.contentType)
+        assertEquals("started", youtube.state)
+        assertTrue(youtube.isPlaying)
     }
 
     /**
@@ -102,6 +104,34 @@ class SessionScannerTest {
 
         assertFalse(sessions.first { it.packageName == "com.spotify.music" }.captureAllowed)
         assertTrue(sessions.first { it.packageName == "com.google.android.youtube" }.captureAllowed)
+    }
+
+    /**
+     * Playback state, which the silence watchdog depends on. It does not gate muting — a
+     * paused session stays muted so the gap between two tracks does not open a hole — but the
+     * watchdog must only fire on a session that is genuinely producing audio.
+     *
+     * The vocabulary was read off two devices: idle, paused, started, stopped.
+     */
+    @Test
+    fun `parses playback state and only started counts as playing`() {
+        val dump = """
+            AudioPlaybackConfiguration piid:40 u/pid:10123/1 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC sessionId:501
+            AudioPlaybackConfiguration piid:41 u/pid:10456/2 state:paused attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC sessionId:502
+            AudioPlaybackConfiguration piid:42 u/pid:10789/3 state:idle attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC sessionId:503
+        """.trimIndent()
+
+        val sessions = SessionScanner.parseSessions(dump, emptyMap(), packageLookup)
+            .associateBy { it.sessionId }
+
+        assertEquals("started", sessions.getValue(501).state)
+        assertTrue(sessions.getValue(501).isPlaying)
+        assertEquals("paused", sessions.getValue(502).state)
+        assertFalse(sessions.getValue(502).isPlaying)
+        assertFalse(sessions.getValue(503).isPlaying)
+
+        // All three are still returned: muting is deliberately state-independent.
+        assertEquals(3, sessions.size)
     }
 
     /** Absence from the policy log means the app never restricted anything — the default. */

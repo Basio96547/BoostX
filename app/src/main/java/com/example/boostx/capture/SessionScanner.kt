@@ -45,8 +45,15 @@ internal object SessionScanner {
         val packageName: String,
         val usage: String,
         val contentType: String,
-        val captureAllowed: Boolean
-    )
+        val captureAllowed: Boolean,
+        /** `idle`, `paused`, `started` or `stopped`, as the dump spells it. */
+        val state: String
+    ) {
+        /** True only while the session is actually producing audio right now. */
+        val isPlaying: Boolean get() = state == STATE_STARTED
+    }
+
+    const val STATE_STARTED = "started"
 
     /**
      * Usages `AudioPlaybackCapture` is allowed to capture, and therefore the only ones that may
@@ -63,13 +70,23 @@ internal object SessionScanner {
      * run on.
      */
     private val PLAYBACK_CONFIG = Regex(
-        """AudioPlaybackConfiguration.*?u/pid:(\d+)/(\d+).*?usage=(\w+).*?content=(\w+).*?sessionId:(\d+)"""
+        """AudioPlaybackConfiguration.*?u/pid:(\d+)/(\d+).*?state:(\w+).*?usage=(\w+).*?content=(\w+).*?sessionId:(\d+)"""
     )
 
     /**
      * The audio policy service logs an entry whenever a package sets a capture policy. Absence
      * from this log means the package never restricted anything, which is the platform default
      * of *allowed* — so this map records exceptions, not the full picture.
+     *
+     * **This cannot be relied on.** It parses 91 entries out of Android 15 on a Galaxy S21 and
+     * exactly zero out of Android 16 on an S25 Ultra, where the section is present but empty
+     * and the `allowPlaybackCapture=` lines are gone entirely. The format is undocumented and
+     * it changed between two devices this app is developed against, so treating a miss here as
+     * "capture is allowed" would silently mute apps whose audio can never come back.
+     *
+     * It is therefore an optimisation, not the safety net. The real guard is measured: see the
+     * silence watchdog in [SystemAudioService], which releases every mute when muted sessions
+     * are playing and nothing is arriving through the capture.
      */
     private val CAPTURE_POLICY = Regex("""allowPlaybackCapture=(\S+)(?:\s*,).+packageName=(\S+)""")
 
@@ -104,9 +121,10 @@ internal object SessionScanner {
 
         for (match in PLAYBACK_CONFIG.findAll(dump)) {
             val uid = match.groupValues[1].toIntOrNull() ?: continue
-            val usage = match.groupValues[3]
-            val contentType = match.groupValues[4]
-            val sessionId = match.groupValues[5].toIntOrNull() ?: continue
+            val state = match.groupValues[3]
+            val usage = match.groupValues[4]
+            val contentType = match.groupValues[5]
+            val sessionId = match.groupValues[6].toIntOrNull() ?: continue
 
             if (usage !in CAPTURABLE_USAGES) continue
             // Session 0 is the global mix, not an app. A mute there would silence everything,
@@ -120,7 +138,8 @@ internal object SessionScanner {
                 packageName = packageName,
                 usage = usage,
                 contentType = contentType,
-                captureAllowed = capturePolicy[packageName] ?: true
+                captureAllowed = capturePolicy[packageName] ?: true,
+                state = state
             )
         }
 

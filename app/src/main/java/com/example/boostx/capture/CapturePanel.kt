@@ -200,6 +200,9 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
             SystemAudioService.Status.FAILED ->
                 showStatus(R.string.capture_failed, active = false)
 
+            SystemAudioService.Status.CAPTURE_REFUSED ->
+                showStatus(R.string.capture_refused, active = false)
+
             SystemAudioService.Status.IDLE ->
                 if (setup.isComplete) {
                     showStatus(R.string.capture_setup_done, active = true)

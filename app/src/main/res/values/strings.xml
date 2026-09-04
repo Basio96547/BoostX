@@ -100,6 +100,7 @@
     <string name="capture_running_format">يعمل · تأخير %1$d ملّي · %2$d تطبيق</string>
     <string name="capture_running_none">يعمل · لا يوجد تطبيق يشغّل صوتاً الآن</string>
     <string name="capture_blocked_note">تطبيقات تحجب الالتقاط (سبوتيفاي، كروم) تبقى بلا معالجة — لا تُكتم، كي لا تصمت.</string>
+    <string name="capture_refused">هذا التطبيق يحجب التقاط صوته — أُلغي الكتم وأُوقفت المعالجة كي لا يصمت.</string>
 
     <string name="capture_channel_name">المعالجة الشاملة</string>
     <string name="capture_channel_desc">تُبقي معالجة صوت كل التطبيقات فعّالة</string>
