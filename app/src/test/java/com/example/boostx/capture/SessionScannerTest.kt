@@ -134,6 +134,47 @@ class SessionScannerTest {
         assertEquals(3, sessions.size)
     }
 
+    /**
+     * The per-player signal. A capture policy set on the player shows up in its attribute flags
+     * on every Android version — including 16, where the policy log above is empty — so it is
+     * read for every session, independently of the log.
+     */
+    @Test
+    fun `players whose attributes forbid capture are marked`() {
+        val dump = """
+            AudioPlaybackConfiguration piid:50 u/pid:10123/1 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x400 tags= bundle=null sessionId:601
+            AudioPlaybackConfiguration piid:51 u/pid:10456/2 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null sessionId:602
+            AudioPlaybackConfiguration piid:52 u/pid:10789/3 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x800 tags= bundle=null sessionId:603
+        """.trimIndent()
+
+        val sessions = SessionScanner.parseSessions(dump, emptyMap(), packageLookup)
+            .associateBy { it.sessionId }
+
+        assertFalse("ALLOW_CAPTURE_BY_SYSTEM", sessions.getValue(601).captureAllowed)
+        assertFalse("ALLOW_CAPTURE_BY_NONE", sessions.getValue(602).captureAllowed)
+        assertTrue("an unrelated flag", sessions.getValue(603).captureAllowed)
+    }
+
+    /** Either signal is enough: the player can allow capture while its app's policy forbids it. */
+    @Test
+    fun `the policy log still applies when the player flags are clear`() {
+        val sessions = SessionScanner.parseSessions(
+            audioDump, mapOf("com.spotify.music" to false), packageLookup
+        )
+        assertFalse(sessions.first { it.packageName == "com.spotify.music" }.captureAllowed)
+    }
+
+    @Test
+    fun `a flags field after the session id is not read as the player's`() {
+        val dump = """
+            AudioPlaybackConfiguration piid:60 u/pid:10123/1 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC sessionId:701 other flags=0x400
+        """.trimIndent()
+
+        val session = SessionScanner.parseSessions(dump, emptyMap(), packageLookup).single()
+        assertEquals(701, session.sessionId)
+        assertTrue(session.captureAllowed)
+    }
+
     /** Absence from the policy log means the app never restricted anything — the default. */
     @Test
     fun `unlisted apps default to capturable`() {

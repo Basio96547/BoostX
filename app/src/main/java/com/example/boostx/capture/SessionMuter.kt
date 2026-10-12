@@ -22,8 +22,11 @@ import androidx.annotation.RequiresApi
  *    replace what was muted. [SessionScanner.Session.captureAllowed] carries this.
  *  - Never mute this app's own output, which would silence the processed stream itself.
  *
- * The effect is held for as long as the mute should last: releasing it restores the session to
- * full volume, which is exactly what [releaseAll] is for.
+ * **Threads.** The scanner thread syncs, the audio thread closes, and the framework delivers
+ * effect status callbacks on the main looper — so every entry point takes this object's lock.
+ * Once [close] has run nothing can attach again, which is what makes it safe for shutdown to
+ * stop waiting on a scanner stuck in a slow dump: whatever that scanner does next is a no-op,
+ * instead of a fresh mute that nobody is left to release.
  */
 @RequiresApi(Build.VERSION_CODES.P)
 internal class SessionMuter(private val ownUid: Int) {
@@ -46,13 +49,18 @@ internal class SessionMuter(private val ownUid: Int) {
     }
 
     private val muted = HashMap<Int, DynamicsProcessing>()
+    private val packages = HashMap<Int, String>()
     private val scheduler = MuteScheduler()
+    private var closed = false
 
-    /** Raised when another app takes control of a session's effects and the mute is lost. */
+    /**
+     * Raised when another app takes control of a session's effects and the mute is lost. Called
+     * on the main thread, inside this object's lock: hand the id off, do not call back in.
+     */
     var onSessionLost: ((sessionId: Int) -> Unit)? = null
 
     /** Sessions currently held silent. */
-    val mutedSessions: Set<Int> get() = muted.keys.toSet()
+    val mutedSessions: Set<Int> get() = synchronized(this) { muted.keys.toSet() }
 
     /**
      * Brings the held mutes in line with [sessions]: attaches to anything new and eligible,
@@ -63,7 +71,9 @@ internal class SessionMuter(private val ownUid: Int) {
      * later — audible as a burst of raw audio. [MuteScheduler] handles the same problem for
      * sessions that briefly vanish from a dump.
      */
+    @Synchronized
     fun sync(sessions: List<SessionScanner.Session>) {
+        if (closed) return
         val eligible = sessions
             .filter { it.captureAllowed && it.uid != ownUid }
             .associateBy { it.sessionId }
@@ -74,6 +84,26 @@ internal class SessionMuter(private val ownUid: Int) {
         for (sessionId in plan.attach) {
             attach(sessionId, eligible[sessionId]?.packageName ?: sessionId.toString())
         }
+    }
+
+    /**
+     * Drops and re-creates the mute on [sessionId]. A newer effect at equal priority takes
+     * control from the one that grabbed it, so this wins the session back.
+     */
+    @Synchronized
+    fun reattach(sessionId: Int) {
+        if (closed) return
+        val packageName = packages[sessionId] ?: return
+        release(sessionId)
+        attach(sessionId, packageName)
+    }
+
+    /** Restores every muted session and refuses all further work. Idempotent. */
+    @Synchronized
+    fun close() {
+        closed = true
+        for (sessionId in muted.keys.toList()) release(sessionId)
+        scheduler.reset()
     }
 
     private fun attach(sessionId: Int, packageName: String) {
@@ -89,13 +119,11 @@ internal class SessionMuter(private val ownUid: Int) {
                 if (!enabled) reassert(sessionId)
             }
             effect.setControlStatusListener { _, granted ->
-                if (granted) reassert(sessionId) else {
-                    Log.w(TAG, "lost control of session $sessionId ($packageName)")
-                    onSessionLost?.invoke(sessionId)
-                }
+                if (granted) reassert(sessionId) else lost(sessionId)
             }
 
             muted[sessionId] = effect
+            packages[sessionId] = packageName
             Log.d(TAG, "muted session $sessionId ($packageName)")
         } catch (e: Exception) {
             // Sessions die between the dump and this call all the time; that is not an error
@@ -104,6 +132,7 @@ internal class SessionMuter(private val ownUid: Int) {
         }
     }
 
+    @Synchronized
     private fun reassert(sessionId: Int) {
         val effect = muted[sessionId] ?: return
         try {
@@ -111,11 +140,19 @@ internal class SessionMuter(private val ownUid: Int) {
             effect.enabled = true
         } catch (e: Exception) {
             Log.w(TAG, "could not re-assert mute on session $sessionId", e)
-            onSessionLost?.invoke(sessionId)
+            lost(sessionId)
         }
     }
 
+    @Synchronized
+    private fun lost(sessionId: Int) {
+        if (closed) return
+        Log.w(TAG, "lost control of session $sessionId (${packages[sessionId]})")
+        onSessionLost?.invoke(sessionId)
+    }
+
     private fun release(sessionId: Int) {
+        packages.remove(sessionId)
         muted.remove(sessionId)?.let { effect ->
             runCatching {
                 effect.setEnableStatusListener(null)
@@ -124,11 +161,5 @@ internal class SessionMuter(private val ownUid: Int) {
             }
             Log.d(TAG, "released session $sessionId")
         }
-    }
-
-    /** Restores every muted session. Must run before the service goes away. */
-    fun releaseAll() {
-        for (sessionId in muted.keys.toList()) release(sessionId)
-        scheduler.reset()
     }
 }

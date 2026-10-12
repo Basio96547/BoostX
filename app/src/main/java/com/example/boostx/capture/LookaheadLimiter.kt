@@ -1,5 +1,6 @@
 package com.example.boostx.capture
 
+import com.example.boostx.HardwareProfile
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -11,20 +12,24 @@ import kotlin.math.pow
  *
  * A feedback limiter (measure this sample, smooth a gain, apply it to the next) cannot actually
  * hold its ceiling: the gain is always reacting to a peak that has already gone past. Measured
- * on a full-scale tone at +12 dB of make-up gain, the naive version overshot by 0.46 dB. That
- * is not a rounding error, it is the difference between "true-peak limited" being a description
- * and being a claim.
+ * on a full-scale tone at +12 dB of make-up gain, the naive version overshot by 0.46 dB.
  *
- * The fix is to delay the audio and decide the gain from what is *about to* come out:
+ * The fix is to delay the audio and decide the gain from what is *about to* come out — and to
+ * spend that lookahead on a smooth attack rather than a jump:
  *
- *  - a [lookaheadFrames]-frame delay line holds the audio;
- *  - a sliding maximum tracks the loudest peak still in flight;
- *  - gain reduction applies immediately, so it is already fully down by the time the peak it
- *    was computed for reaches the output;
- *  - recovery is slow, because a limiter that releases quickly pumps.
+ *  1. every incoming frame gets the gain it would need on its own (`ceiling / peak`, or 1);
+ *  2. a sliding minimum holds the smallest such gain across the last `lookahead + 1` frames;
+ *  3. a moving average of that minimum, over the same window, is the gain actually applied to
+ *     the frame leaving the delay line.
  *
- * The sliding maximum is a monotonic deque: each frame is pushed once and popped at most once,
- * so the whole thing is O(1) per frame rather than a rescan of the window.
+ * Every minimum inside the average covers the frame being emitted, so the average can never
+ * exceed the gain that frame needs: the ceiling holds exactly. Because it is an average, the
+ * gain glides down across the whole lookahead instead of stepping on one sample — a gain step is
+ * a discontinuity in the waveform, heard as a click on every transient the limiter catches.
+ * Recovery is slower still, because a limiter that releases quickly pumps.
+ *
+ * The sliding minimum is a monotonic deque and the average a running sum, so the whole thing is
+ * O(1) per frame rather than a rescan of the window.
  *
  * Stereo-linked deliberately: one gain, derived from the loudest channel, applied to both.
  * Limiting each channel by its own peak drags the stereo image toward the quieter side every
@@ -38,11 +43,10 @@ internal class LookaheadLimiter(
     releaseMs: Float = DEFAULT_RELEASE_MS
 ) {
     companion object {
-        /** Matches `HardwareProfile.LIMITER_CEILING_DB`. */
-        const val DEFAULT_CEILING_DB = -1f
+        const val DEFAULT_CEILING_DB = HardwareProfile.LIMITER_CEILING_DB
 
         /**
-         * Long enough to bring the gain down before a transient arrives, short enough to
+         * Long enough to glide the gain down before a transient arrives, short enough to
          * disappear next to the capture path's own buffering. Two milliseconds against the
          * tens the round trip already costs.
          */
@@ -54,26 +58,42 @@ internal class LookaheadLimiter(
     /** Frames of delay this stage adds. Small, but real — the caller should know. */
     val lookaheadFrames: Int = max(1, (lookaheadMs / 1000f * sampleRate).toInt())
 
+    /** Frames the minimum and the average both span: the emitted frame plus the lookahead. */
+    private val window = lookaheadFrames + 1
+
     private val ceiling: Float = 10f.pow(ceilingDb / 20f)
     private val release: Float = exp(-1.0 / (releaseMs / 1000.0 * sampleRate)).toFloat()
 
     private val delay = FloatArray(lookaheadFrames * channels)
     private var delayIndex = 0
 
-    /** Monotonically decreasing peaks, oldest at [dequeHead]. Capacity covers the full window. */
-    private val dequeValues = FloatArray(lookaheadFrames + 2)
-    private val dequePositions = LongArray(lookaheadFrames + 2)
+    /** Required gains in ascending order from [dequeHead]; the head is the window's minimum. */
+    private val dequeValues = FloatArray(window + 1)
+    private val dequePositions = LongArray(window + 1)
     private var dequeHead = 0
     private var dequeSize = 0
 
+    /** The last [window] sliding minima and their sum, for the moving average. */
+    private val minima = FloatArray(window)
+    private var minimaIndex = 0
+    private var minimaSum = 0.0
+
     private var position = 0L
     private var gain = 1f
+
+    init {
+        reset()
+    }
 
     fun reset() {
         delay.fill(0f)
         delayIndex = 0
         dequeHead = 0
         dequeSize = 0
+        // Before the first frame there was silence, and silence needs no reduction.
+        minima.fill(1f)
+        minimaIndex = 0
+        minimaSum = window.toDouble()
         position = 0L
         gain = 1f
     }
@@ -96,30 +116,34 @@ internal class LookaheadLimiter(
                 val magnitude = abs(buffer[base + channel])
                 if (magnitude > peak) peak = magnitude
             }
+            val required = if (peak > ceiling) ceiling / peak else 1f
 
-            // Drop peaks that can no longer be the maximum, then append this one.
+            // Drop gains that can no longer be the minimum, then append this one.
             while (dequeSize > 0) {
                 val backIndex = (dequeHead + dequeSize - 1) % capacity
-                if (dequeValues[backIndex] > peak) break
+                if (dequeValues[backIndex] < required) break
                 dequeSize--
             }
             val insertIndex = (dequeHead + dequeSize) % capacity
-            dequeValues[insertIndex] = peak
+            dequeValues[insertIndex] = required
             dequePositions[insertIndex] = position
             dequeSize++
 
-            // Retire anything that has already left the delay line.
-            while (dequeSize > 0 && dequePositions[dequeHead] < position - lookaheadFrames) {
+            // Retire anything older than the frame now leaving the delay line.
+            while (dequePositions[dequeHead] < position - lookaheadFrames) {
                 dequeHead = (dequeHead + 1) % capacity
                 dequeSize--
             }
+            val windowMin = dequeValues[dequeHead]
 
-            val windowPeak = dequeValues[dequeHead]
-            val target = if (windowPeak > ceiling) ceiling / windowPeak else 1f
+            minimaSum += windowMin - minima[minimaIndex]
+            minima[minimaIndex] = windowMin
+            minimaIndex = (minimaIndex + 1) % window
+            val smoothed = (minimaSum / window).toFloat()
 
-            // Down immediately — the peak it protects against is still lookahead frames away.
-            // Up slowly, so a single transient does not duck the following phrase.
-            gain = if (target < gain) target else target + release * (gain - target)
+            // Down as fast as the average allows; up slowly, so a single transient does not
+            // duck the following phrase. Either way the gain never rises above `smoothed`.
+            gain = if (smoothed < gain) smoothed else smoothed + release * (gain - smoothed)
 
             // Swap the oldest frame out for the newest, and emit the old one at the new gain.
             for (channel in 0 until channels) {

@@ -9,17 +9,12 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
-import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
-import kotlin.math.abs
-import kotlin.math.log10
-import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 class AudioController(private val context: Context) {
 
@@ -32,46 +27,32 @@ class AudioController(private val context: Context) {
          */
         const val MAX_BOOST_PERCENT = 10f
 
+        /**
+         * Builds before the [MAX_BOOST_PERCENT] ceiling stored boost on a 0–100 scale. Every
+         * reader of a stored boost goes through this, so a legacy value is rescaled wherever it
+         * surfaces — engine, UI, quick tile or capture — instead of in one place only.
+         */
+        fun migrateBoost(level: Float): Float =
+            if (level > MAX_BOOST_PERCENT) level / 10f else level
+
         private const val CHANNELS = 2
-        private const val MBC_BANDS = 3
-
-        /** Upper cutoff of each pre-EQ band, ascending (sub · low-mid · mid · presence · detail · air). */
-        private val EQ_CUTOFFS = floatArrayOf(120f, 320f, 1000f, 3200f, 8000f, 20000f)
-        private val MBC_CUTOFFS = floatArrayOf(200f, 2000f, 20000f)
-
-        /** Balance at ±100 (hard left/right) attenuates the far channel by this many dB. */
-        private const val BALANCE_MAX_CUT_DB = 30f
-
-        /** Auto-loudness target and bounds — see [onWaveformCaptured]. */
-        private const val TARGET_LOUDNESS_DBFS = -20f
-        private const val SILENCE_FLOOR_DBFS = -50f
-        private const val NORMALIZE_RAW_TRIM_LIMIT_DB = 10f
-        private const val NORMALIZE_MAX_CUT_DB = 12f
-        /**
-         * How fast auto-loudness tracks the material, as a fraction of the remaining error per
-         * waveform capture. The tap runs at about 10 Hz, so 0.06 is a time constant of roughly
-         * 1.7 seconds — long enough that a quiet passage stayed quiet for most of its length
-         * before the gain caught up.
-         *
-         * Deliberately asymmetric now. Coming *up* is what the listener is waiting for, so it
-         * is four times quicker (~0.4 s); going back down stays slow, because that direction is
-         * where a fast leveller starts pumping — every loud transient would duck the material
-         * behind it. The peak-headroom cap in [onWaveformCaptured] still bounds how far up it
-         * can go, so quicker does not mean louder.
-         */
-        private const val NORMALIZE_RISE_SMOOTHING = 0.25f
-        private const val NORMALIZE_FALL_SMOOTHING = 0.06f
-        private const val NORMALIZE_REPUSH_THRESHOLD_DB = 0.2f
-
-        /**
-         * Auto-loudness backs off when the material is already peaking. Perceived loudness
-         * is an RMS question, but headroom is a peak question — a track with a 6 dB
-         * crest factor has nothing left to give no matter how quiet its average is.
-         */
-        private const val PEAK_HEADROOM_FLOOR_DBFS = -3f
+        private val MBC_BANDS = Voicing.MBC_CUTOFFS.size
 
         /** Extra excursion margin on the built-in speaker: hold peaks further from the rails. */
         private const val SPEAKER_LIMITER_CEILING_DB = -2f
+
+        /**
+         * How far below the ceiling the platform limiter's threshold sits.
+         *
+         * The AOSP `DynamicsProcessing` limiter — the implementation behind the effect on both
+         * target devices — does not detect peaks. It measures the RMS of each FFT block and
+         * compresses that envelope at the configured ratio, so a waveform's peaks ride above the
+         * threshold by their crest factor. Three dB is the crest factor of a sine: the steadiest
+         * loud signal there is, and the one the detector reads most accurately. Anything spikier
+         * still overshoots, which is why this is a margin and not a guarantee — and why the
+         * software chain uses a true lookahead peak limiter instead.
+         */
+        private const val LIMITER_RMS_MARGIN_DB = 3f
 
         private const val CALL_POLL_INTERVAL_MS = 2000L
 
@@ -93,7 +74,7 @@ class AudioController(private val context: Context) {
     }
 
     /**
-     * Voicing presets. `curve` is the base pre-EQ shape in dB (one entry per [EQ_CUTOFFS] band),
+     * Voicing presets. `curve` is the base pre-EQ shape in dB (one entry per [Voicing.EQ_CUTOFFS] band),
      * `density` drives the multiband compressor (perceived loudness without peaks) and
      * `space` drives the virtualizer (stereo depth / soundstage).
      */
@@ -137,7 +118,6 @@ class AudioController(private val context: Context) {
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
-    private var visualizer: Visualizer? = null
 
     // Legacy chain — used on API < 28 where DynamicsProcessing does not exist.
     private var equalizer: Equalizer? = null
@@ -149,7 +129,9 @@ class AudioController(private val context: Context) {
 
     private var lastDeviceId: Int? = null
     private var lastActiveDevice: AudioDeviceInfo? = null
-    private var hasRestarted = false
+
+    /** Set once the pause/play kick has been sent — it happens at most once per engine. */
+    private var hasKickedPlayback = false
     private val handler = Handler(Looper.getMainLooper())
 
     /**
@@ -182,9 +164,13 @@ class AudioController(private val context: Context) {
     // ── Live state ────────────────────────────────────────────────────────────
     var boostLevel: Float = 0f
         private set
-    var clarity: Int = 0
-        private set
-    var depth: Int = 0
+
+    /**
+     * Clarity + depth lift, 0–100. No longer independent controls — merged into one value
+     * tied to the boost percentage, so a harder boost automatically earns more presence/air
+     * and more sub/stage without a separate knob to manage. See [applyBoost].
+     */
+    var toneLift: Int = 0
         private set
     var preset: Preset = Preset.BALANCED
         private set
@@ -194,33 +180,15 @@ class AudioController(private val context: Context) {
     /** -100 (hard left) .. 0 (center) .. 100 (hard right). Per-channel gain trim, DynamicsProcessing only. */
     var balance: Int = 0
         private set
-    var normalizeEnabled: Boolean = false
-        private set
-
-    /** Set while the neural monitor owns gain control — see [setNormalizeSuspended]. */
-    var normalizeSuspended: Boolean = false
-        private set
-
-    /** Auto-loudness only acts when the user wants it *and* nothing else is holding gain. */
-    private val normalizeActive: Boolean
-        get() = normalizeEnabled && !normalizeSuspended && !captureModeActive
     var callBoostEnabled: Boolean = false
         private set
 
-    /** Driver correction for the connected earbuds — see [HardwareProfile.EarbudModel]. */
-    var earbudProfileEnabled: Boolean = false
-        private set
-
     /**
-     * Low-latency chain: pre-EQ and the peak limiter only. The multiband compressor and the
-     * stereo widener both buy their effect with time, and in a game a late gunshot is worse
-     * than a narrow one.
+     * Gaming chain: tone, gain and the limiter, with no multiband compression and no stereo
+     * widening. Compression's attack softens the transients a game needs to land on time, and
+     * the widener's crossfeed smears the image positional audio depends on.
      */
     var gamingModeEnabled: Boolean = false
-        private set
-
-    /** Which known earbuds are connected, if any. Null means "unrecognised, use the generic curve". */
-    var detectedEarbud: HardwareProfile.EarbudModel? = null
         private set
 
     /** What the current link appears to be carrying. Drives the top-band scaling. */
@@ -249,9 +217,6 @@ class AudioController(private val context: Context) {
     var effectsFailed: Boolean = false
         private set
 
-    /** Slow-moving auto-loudness correction, in dB — see [onWaveformCaptured]. */
-    private var normalizationTrimDb: Float = 0f
-    private var smoothedLoudnessDbfs: Float = TARGET_LOUDNESS_DBFS
     private var wasInCallMode = false
 
     /** Which transducer the mix is currently going to. Decides the whole gain budget. */
@@ -259,7 +224,7 @@ class AudioController(private val context: Context) {
         private set
 
     private val onSpeaker: Boolean
-        get() = route == HardwareProfile.Route.SPEAKER || route == HardwareProfile.Route.EARPIECE
+        get() = Voicing.isSpeakerRoute(route)
 
     private val onHeadphones: Boolean
         get() = route == HardwareProfile.Route.WIRED ||
@@ -276,15 +241,8 @@ class AudioController(private val context: Context) {
     val isDolbyPresent: Boolean get() = hardware.isDolbyPresent
 
     /**
-     * The slider always spans the full scale now — the *meaning* of the top of the scale is
-     * what changes per device, and [gainCeilingDb] carries that. Kept as a property so the
-     * UI still has one place to ask before sizing the control.
-     */
-    val maxSafeBoostLevel: Float get() = MAX_BOOST_PERCENT
-
-    /**
-     * True only when a real true-peak limiter sits in the chain. Without it every dB of
-     * make-up gain is a dB of potential clipping, and the ceiling collapses accordingly.
+     * True only when a limiter sits at the end of the chain. Without it every dB of make-up
+     * gain is a dB of potential clipping, and the ceiling collapses accordingly.
      */
     private val limiterAvailable: Boolean
         get() = supportsAdvancedEngine && dynamicsProcessing != null
@@ -306,11 +264,11 @@ class AudioController(private val context: Context) {
     /** True while the SoC is throttling hard enough that we have pulled the ceiling down. */
     val isThermallyLimited: Boolean get() = hardware.thermalScale < 1f
 
-    // Callback for when audio output device changes (used by MainActivity for profiles)
+    // Engine events. Owned by AudioBoostService, which applies device profiles itself and
+    // forwards the rest to whichever UI is bound — never set from an activity, so the
+    // service-lifetime engine cannot end up holding a dead one.
     var onDeviceChanged: ((key: String, deviceName: String, isBluetooth: Boolean) -> Unit)? = null
     var onDeviceRemoved: (() -> Unit)? = null
-
-    // Callbacks for the "effects engine unavailable" banner (used by MainActivity)
     var onEffectsFailed: (() -> Unit)? = null
     var onEffectsRecovered: (() -> Unit)? = null
 
@@ -358,7 +316,6 @@ class AudioController(private val context: Context) {
         // Virtualizer is the only stereo-depth effect available without root and
         // it exists all the way back to API 9 — keep it on both paths.
         setupVirtualizer()
-        attachVisualizer()
 
         // Re-send the tone stage once the freshly-opened effect has settled; the first push
         // can be silently dropped by the HAL. See [SETUP_SETTLE_MS].
@@ -389,10 +346,10 @@ class AudioController(private val context: Context) {
             val config = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 CHANNELS,
-                true, EQ_CUTOFFS.size,   // pre-EQ  — tone shaping (clarity / depth)
-                true, MBC_BANDS,         // MBC     — density, perceived loudness
-                false, 0,                // post-EQ — unused
-                true                     // limiter — peak safety + make-up gain
+                true, Voicing.EQ_CUTOFFS.size, // pre-EQ  — tone shaping (clarity / depth)
+                true, MBC_BANDS,               // MBC     — density + the make-up gain
+                false, 0,                      // post-EQ — unused
+                true                           // limiter — last stage, peak safety
             ).build()
             dynamicsProcessing = DynamicsProcessing(0, 0, config)
             dpRetryAttempt = 0
@@ -449,72 +406,6 @@ class AudioController(private val context: Context) {
         applyAll()
     }
 
-    private fun attachVisualizer() {
-        try {
-            visualizer?.release()
-            visualizer = Visualizer(0)
-            visualizer?.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, s: Int) {
-                    if (w != null) onWaveformCaptured(w)
-                }
-                override fun onFftDataCapture(v: Visualizer?, f: ByteArray?, s: Int) {}
-            }, Visualizer.getMaxCaptureRate() / 2, true, false)
-            visualizer?.enabled = false
-        } catch (_: Exception) {}
-    }
-
-    /**
-     * Rough loudness estimate from the waveform tap, smoothed into a slow trim so a quiet
-     * verse doesn't get chased mid-note. Silence (pauses, gaps between tracks) is ignored so
-     * playback doesn't get slammed to full gain the instant a silent section resumes.
-     *
-     * Both RMS and peak are measured: RMS says how loud it *sounds*, peak says how much room
-     * is actually left. Material that is already touching the ceiling gets no lift however
-     * quiet its average is, which is what keeps auto-loudness from squashing dynamic music.
-     */
-    private fun onWaveformCaptured(waveform: ByteArray) {
-        if (!normalizeActive || waveform.isEmpty()) return
-
-        var sumSquares = 0.0
-        var peak = 0
-        for (b in waveform) {
-            val centered = (b.toInt() and 0xFF) - 128
-            sumSquares += (centered * centered).toDouble()
-            val magnitude = abs(centered)
-            if (magnitude > peak) peak = magnitude
-        }
-        val rms = sqrt(sumSquares / waveform.size)
-        if (rms < 1.0) return
-
-        val dbfs = (20 * log10(rms / 128.0)).toFloat()
-        if (dbfs < SILENCE_FLOOR_DBFS) return
-
-        val peakDbfs = if (peak > 0) (20 * log10(peak / 128.0)).toFloat() else -96f
-
-        // Quieter than we thought means the trim is about to go up — that is the direction the
-        // listener is waiting on, so track it fast. The other direction stays slow.
-        val smoothing = if (dbfs < smoothedLoudnessDbfs) {
-            NORMALIZE_RISE_SMOOTHING
-        } else {
-            NORMALIZE_FALL_SMOOTHING
-        }
-        smoothedLoudnessDbfs += (dbfs - smoothedLoudnessDbfs) * smoothing
-
-        // How far the peak still is from the ceiling caps any upward correction.
-        val availableHeadroomDb = (PEAK_HEADROOM_FLOOR_DBFS - peakDbfs).coerceAtLeast(0f)
-        val trim = (TARGET_LOUDNESS_DBFS - smoothedLoudnessDbfs)
-            .coerceIn(-NORMALIZE_RAW_TRIM_LIMIT_DB, NORMALIZE_RAW_TRIM_LIMIT_DB)
-            .coerceAtMost(availableHeadroomDb)
-
-        if (abs(trim - normalizationTrimDb) < NORMALIZE_REPUSH_THRESHOLD_DB) return
-
-        handler.post {
-            normalizationTrimDb = trim
-            applyLoudnessEnhancer()
-            applyDynamicsProcessing(buildEqCurve())
-        }
-    }
-
     // ──────────────────────────────────────────────────────────────────────────
     // Call detection — no READ_PHONE_STATE needed, MODE_IN_CALL / MODE_IN_COMMUNICATION
     // covers both cellular and VoIP calls (WhatsApp, Meet, ...) alike.
@@ -551,48 +442,37 @@ class AudioController(private val context: Context) {
         bassBoost = null
         virtualizer?.release()
         virtualizer = null
-        visualizer?.release()
-        visualizer = null
     }
 
     // ──────────────────────────────────────────────────────────────────────────
     // Public API
     // ──────────────────────────────────────────────────────────────────────────
 
-    fun getMaxVolume(): Int = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-
-    fun setInitialVolume() {
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, getMaxVolume(), 0)
-    }
-
     fun applyBoost(level: Float) {
-        // Builds before the [MAX_BOOST_PERCENT] ceiling stored boost on a 0–100 scale — rescale
-        // it once, centrally, so every caller (UI, service restore, boot, quick tile) is covered
-        // regardless of whether it happens to pass a legacy-scale value straight through.
-        val migrated = if (level > MAX_BOOST_PERCENT) level / 10f else level
-        boostLevel = migrated.coerceIn(0f, MAX_BOOST_PERCENT)
-        applyAll()
-        restartIfNeeded()
-    }
-
-    /** One-time pause/play kick so already-playing audio re-attaches to a freshly rebuilt effect chain. */
-    private fun restartIfNeeded() {
-        if (boostLevel > 0f && !hasRestarted) {
-            restartAudioPlayback()
-            hasRestarted = true
-        }
-    }
-
-    /** Clarity 0–100: presence and air lift with a matching cut in the mud region. */
-    fun applyClarity(value: Int) {
-        clarity = value.coerceIn(0, 100)
+        // Every caller (UI, service restore, boot, quick tile, device profile) is covered here,
+        // whether or not it happened to pass a legacy-scale value straight through.
+        boostLevel = migrateBoost(level).coerceIn(0f, MAX_BOOST_PERCENT)
+        // Clarity/depth are no longer a separate control — they track the boost percentage.
+        toneLift = Voicing.toneLiftFor(boostLevel)
         applyAll()
     }
 
-    /** Depth 0–100: sub-bass extension plus stereo-depth virtualization. */
-    fun applyDepth(value: Int) {
-        depth = value.coerceIn(0, 100)
-        applyAll()
+    /**
+     * One pause/play kick, so audio that was already playing before the chain came up re-routes
+     * through it — the case that needs it is compressed offload playback, which only picks up a
+     * newly enabled effect once its track is rebuilt.
+     *
+     * Called for a boost the user just asked for, never from a route change or a restore, and
+     * only while music is actually playing. A PLAY key with nothing playing is delivered to
+     * whichever app last held a media session and *starts* it: that is how unplugging the
+     * headphones used to resume playback out of the speaker, and how opening the app used to
+     * start the last song.
+     */
+    fun kickPlaybackIfNeeded() {
+        if (hasKickedPlayback || boostLevel <= 0f || effectsSuppressed) return
+        if (!audioManager.isMusicActive) return
+        hasKickedPlayback = true
+        restartAudioPlayback()
     }
 
     fun applyPreset(newPreset: Preset) {
@@ -608,37 +488,6 @@ class AudioController(private val context: Context) {
     /** -100 (hard left) .. 100 (hard right). DynamicsProcessing only — no-op on the legacy chain. */
     fun applyBalance(value: Int) {
         balance = value.coerceIn(-100, 100)
-        applyAll()
-    }
-
-    fun setNormalizeEnabled(enabled: Boolean) {
-        normalizeEnabled = enabled
-        if (!enabled) normalizationTrimDb = 0f
-        applyAll()
-    }
-
-    /**
-     * Holds auto-loudness off without forgetting that the user asked for it.
-     *
-     * The neural monitor already runs its own auto-gain over the enhanced signal, and its
-     * output is played back through this very chain. Leaving playback normalisation running
-     * on top means two loops chasing the same target through each other: each one's
-     * correction becomes the other's input, and the result audibly breathes. One of them has
-     * to yield, and it is this one — the neural stage is measuring speech it has just cleaned,
-     * which is the better signal to act on.
-     *
-     * Same shape as the Spatial Audio stand-down: suspend, do not switch off, so the user's
-     * own setting survives and comes back when monitoring stops.
-     */
-    fun setNormalizeSuspended(suspended: Boolean) {
-        if (normalizeSuspended == suspended) return
-        normalizeSuspended = suspended
-        normalizationTrimDb = 0f
-        applyAll()
-    }
-
-    fun setEarbudProfileEnabled(enabled: Boolean) {
-        earbudProfileEnabled = enabled
         applyAll()
     }
 
@@ -671,7 +520,6 @@ class AudioController(private val context: Context) {
     fun setCaptureModeActive(active: Boolean) {
         if (captureModeActive == active) return
         captureModeActive = active
-        normalizationTrimDb = 0f
         applyAll()
     }
 
@@ -685,14 +533,18 @@ class AudioController(private val context: Context) {
     /** Re-applies boost + enhancement to whatever effects currently exist. */
     fun applyAll() {
         try {
-            if (loudnessEnhancer == null && dynamicsProcessing == null) setupEffects()
+            // Not once the retries have given up: every slider tick would otherwise rebuild the
+            // whole chain against an audio daemon that has already refused it three times. The
+            // banner's Retry button (retrySetup) is the way back from there.
+            if (loudnessEnhancer == null && dynamicsProcessing == null && !effectsFailed) {
+                setupEffects()
+            }
 
             val gains = buildEqCurve()
             applyLoudnessEnhancer()
             applyDynamicsProcessing(gains)
             applyLegacyChain(gains)
             applyVirtualizer()
-            tickVisualizer()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -702,55 +554,13 @@ class AudioController(private val context: Context) {
     // Tone engine
     // ──────────────────────────────────────────────────────────────────────────
 
-    /** The pre-EQ stage runs for the voicing, for the driver correction, or for both. */
+    /** The pre-EQ stage runs only for the voicing now. */
     private val toneStageActive: Boolean
-        get() = enhanceEnabled || earbudProfileEnabled
+        get() = enhanceEnabled
 
-    /**
-     * Final pre-EQ curve, built in three layers:
-     *
-     *  1. the preset voicing plus the clarity/depth tilts, scaled back on the built-in
-     *     speaker where low bass only buys distortion;
-     *  2. the connected earbuds' driver correction, which is a property of the transducer
-     *     and so is added on top of whatever voicing the user picked;
-     *  3. a codec-aware trim of the top two bands, because lifting air over a lossy link
-     *     amplifies the codec's own artefacts more than it reveals detail.
-     */
-    private fun buildEqCurve(): FloatArray {
-        val gains = FloatArray(EQ_CUTOFFS.size)
-        if (!toneStageActive) return gains
-
-        if (enhanceEnabled) {
-            val c = clarity / 100f
-            val d = depth / 100f
-            val subScale = if (onSpeaker) 0.35f else 1f
-            val base = preset.curve
-
-            gains[0] = base[0] * subScale + 5.0f * d * subScale   // sub      — depth
-            gains[1] = base[1] + 0.8f * d - 2.5f * c              // low-mid  — de-mud for clarity
-            gains[2] = base[2] - 0.5f * c                         // mid      — anchor
-            gains[3] = base[3] + 2.0f * c                         // presence
-            gains[4] = base[4] + 3.0f * c                         // detail
-            gains[5] = base[5] + 2.0f * c                         // air
-        }
-
-        if (earbudProfileEnabled) {
-            val correction = detectedEarbud?.correction ?: HardwareProfile.GENERIC_10MM_CORRECTION
-            for (i in gains.indices) gains[i] += correction[i]
-        }
-
-        val airScale = HardwareProfile.airScaleFor(codecTier)
-        if (airScale < 1f) {
-            // Only pull *lifts* back — a cut in the top octave is never the codec's problem.
-            for (i in 4..5) if (gains[i] > 0f) gains[i] *= airScale
-        }
-
-        return gains
-    }
-
-    /** Headroom pulled out of the input so EQ boosts cannot clip before the limiter. */
-    private fun headroomFor(gains: FloatArray): Float =
-        max(0f, gains.max()) * 0.7f
+    /** Final pre-EQ curve — shared with the software chain, see [Voicing.eqCurve]. */
+    private fun buildEqCurve(): FloatArray =
+        Voicing.eqCurve(enhanceEnabled, preset, toneLift, route, codecTier)
 
     /**
      * LoudnessEnhancer is a plain gain stage with nothing after it, so it only carries the
@@ -766,22 +576,34 @@ class AudioController(private val context: Context) {
                     enabled = false
                     return@apply
                 }
-                // Unlimited path: gain is capped hard, and auto-loudness may only ever add
-                // here — trimming a loud track down has no clipping risk to justify it.
-                val extraTrim = normalizationTrimDb.coerceAtLeast(0f)
-                val totalGainDb = (boostGainDb + extraTrim)
-                    .coerceIn(0f, HardwareProfile.UNLIMITED_PATH_MAX_DB)
+                // Unlimited path: gain is capped hard.
+                val totalGainDb = boostGainDb.coerceIn(0f, HardwareProfile.UNLIMITED_PATH_MAX_DB)
                 setTargetGain((totalGainDb * 100).roundToInt())  // dB → mB
                 enabled = totalGainDb > 0.01f && !effectsSuppressed
             } catch (_: Exception) {}
         }
     }
 
+    /**
+     * Gain staging, and why the make-up gain is where it is.
+     *
+     * `DynamicsProcessing` runs input gain → pre-EQ → MBC → post-EQ → limiter, and the limiter's
+     * own `postGain` is applied *after* it limits — the API documents it as "applied to the
+     * signal AFTER the limiter", and AOSP's `DPFrequency.cpp` multiplies it into the output
+     * after the limiter's gain has been decided. The boost used to live there, so the limiter
+     * held −1 dBFS and then up to 14 dB was stacked on top of it: every dB of boost went
+     * straight past the ceiling and into the clipping stage.
+     *
+     * The MBC bands' `postGain`, by contrast, is applied inside the MBC stage — before the
+     * limiter measures anything. So the make-up gain rides there now, the limiter really is the
+     * last thing the signal meets, and its own `postGain` carries only the balance trim, which
+     * can only ever turn a channel down.
+     */
     private fun applyDynamicsProcessing(gains: FloatArray) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val dp = dynamicsProcessing ?: return
         try {
-            val headroom = headroomFor(gains)
+            val headroom = Voicing.eqHeadroomDb(gains)
             dp.setInputGainAllChannelsTo(-headroom)
 
             // Push the whole stage in one shot — band-by-band updates can transiently
@@ -791,91 +613,80 @@ class AudioController(private val context: Context) {
             gains.forEachIndexed { i, gain ->
                 val band = eq.getBand(i)
                 band.isEnabled = true
-                band.cutoffFrequency = EQ_CUTOFFS[i]
+                band.cutoffFrequency = Voicing.EQ_CUTOFFS[i]
                 band.gain = gain
                 eq.setBand(i, band)
             }
             dp.setPreEqAllChannelsTo(eq)
 
-            applyMbc(dp)
+            // The requested boost plus half the EQ headroom back — ahead of the limiter.
+            applyMbc(dp, makeUpDb = boostGainDb + headroom * 0.5f)
 
-            // Auto-loudness rides on top of the user's boost but never past the route's
-            // ceiling; it can always cut a hot track down since a cut can never clip.
-            val cappedGainDb = (boostGainDb + normalizationTrimDb)
-                .coerceIn(-NORMALIZE_MAX_CUT_DB, gainCeilingDb)
-
-            val basePostGain = cappedGainDb + headroom * 0.5f
             // Micro-speakers need the extra excursion margin more than the last dB.
             val ceiling = if (onSpeaker) SPEAKER_LIMITER_CEILING_DB
                           else HardwareProfile.LIMITER_CEILING_DB
+            val threshold = ceiling - LIMITER_RMS_MARGIN_DB
 
             if (balance == 0) {
                 // Common case: both channels are identical — one call instead of CHANNELS.
                 val limiter = dp.getLimiterByChannelIndex(0)
-                limiter.isEnabled = true
-                limiter.attackTime = 1f
-                limiter.releaseTime = 60f
-                limiter.ratio = 10f
-                limiter.threshold = ceiling
-                limiter.postGain = basePostGain
+                configureLimiter(limiter, threshold, postGainDb = 0f)
                 dp.setLimiterAllChannelsTo(limiter)
             } else {
                 for (channel in 0 until CHANNELS) {
                     val limiter = dp.getLimiterByChannelIndex(channel)
-                    limiter.isEnabled = true
-                    limiter.attackTime = 1f
-                    limiter.releaseTime = 60f
-                    limiter.ratio = 10f
-                    limiter.threshold = ceiling
-                    // Give back the headroom plus the requested boost — the limiter holds the peak.
-                    limiter.postGain = basePostGain + balanceTrimDb(channel)
+                    // A cut after the limiter can only lower the level, so the ceiling holds.
+                    configureLimiter(limiter, threshold, Voicing.balanceTrimDb(balance, channel))
                     dp.setLimiterByChannelIndex(channel, limiter)
                 }
             }
 
-            dp.enabled = (boostLevel > 0f || toneStageActive || balance != 0 ||
-                abs(normalizationTrimDb) > 0.01f) && !effectsSuppressed
+            dp.enabled = (boostLevel > 0f || toneStageActive || balance != 0) && !effectsSuppressed
         } catch (_: Exception) {}
     }
 
-    /** Per-channel attenuation for the balance control. Channel 0 = left, 1 = right. */
-    private fun balanceTrimDb(channel: Int): Float {
-        if (balance == 0) return 0f
-        val cutDb = abs(balance) / 100f * BALANCE_MAX_CUT_DB
-        val isLeftChannel = channel == 0
-        val cutThisChannel = if (balance < 0) !isLeftChannel else isLeftChannel
-        return if (cutThisChannel) -cutDb else 0f
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun configureLimiter(limiter: DynamicsProcessing.Limiter, threshold: Float, postGainDb: Float) {
+        limiter.isEnabled = true
+        limiter.attackTime = 1f
+        limiter.releaseTime = 60f
+        limiter.ratio = 10f
+        limiter.threshold = threshold
+        limiter.postGain = postGainDb
     }
 
     /**
-     * Multiband compression is what makes quiet detail audible without turning
-     * peaks into clipping — the "density" half of clarity, and the whole point
-     * of the Night and Ultra presets.
+     * Multiband compression is what makes quiet detail audible without turning peaks into
+     * clipping — the "density" half of clarity, and the whole point of the Night and Ultra
+     * presets.
+     *
+     * The stage is switched on whenever the chain is, even with density at zero: it also
+     * carries the make-up gain (see [applyDynamicsProcessing]). At ratio 1 the compressor
+     * computes no gain change at all, so the band is a plain multiply — gaming mode keeps its
+     * compression off without losing its boost.
      */
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun applyMbc(dp: DynamicsProcessing) {
-        // Multiband compression needs lookahead to catch a transient before it peaks, and
-        // that lookahead is latency — the one thing gaming mode is not willing to spend.
-        val density = if (enhanceEnabled && !gamingModeEnabled) preset.density else 0f
+    private fun applyMbc(dp: DynamicsProcessing, makeUpDb: Float) {
+        val density = Voicing.density(enhanceEnabled, gamingModeEnabled, preset)
         val mbc = dp.getMbcByChannelIndex(0)
-        mbc.isEnabled = density > 0f
+        mbc.isEnabled = true
         for (i in 0 until MBC_BANDS) {
+            val params = Voicing.mbcBand(i, density)
             val band = mbc.getBand(i)
-            band.isEnabled = density > 0f
-            band.cutoffFrequency = MBC_CUTOFFS[i]
-            band.attackTime = if (i == 0) 8f else 4f
-            band.releaseTime = if (i == 0) 120f else 80f
-            band.ratio = 1f + density * 3f
-            band.threshold = -12f - density * 18f
-            band.kneeWidth = 6f
-            // Held fully open. A threshold expander is the blunt, pre-neural way to chase a
-            // noise floor: it cannot tell hiss from a reverb tail or a quiet consonant, so it
-            // either does nothing or audibly chews the ends off words. Noise removal now
-            // belongs to the GTCRN stage in `ai/`, which decides per time-frequency bin.
+            band.isEnabled = true
+            band.cutoffFrequency = Voicing.MBC_CUTOFFS[i]
+            band.attackTime = params.attackMs
+            band.releaseTime = params.releaseMs
+            band.ratio = params.ratio
+            band.threshold = params.thresholdDb
+            band.kneeWidth = params.kneeDb
+            // Held fully open. A threshold expander is the blunt way to chase a noise floor:
+            // it cannot tell hiss from a reverb tail or a quiet consonant, so it either does
+            // nothing or audibly chews the ends off words — better to leave it out entirely.
             band.noiseGateThreshold = -100f
             band.expanderRatio = 1f
             band.preGain = 0f
-            band.postGain = density * 2f
+            band.postGain = params.postGainDb + makeUpDb
             mbc.setBand(i, band)
         }
         dp.setMbcAllChannelsTo(mbc)
@@ -903,16 +714,16 @@ class AudioController(private val context: Context) {
             try {
                 if (bb.strengthSupported) {
                     val scale = if (onSpeaker) 0.35f else 1f
-                    bb.setStrength((depth * 8 * scale).roundToInt().coerceIn(0, 1000).toShort())
+                    bb.setStrength((toneLift * 8 * scale).roundToInt().coerceIn(0, 1000).toShort())
                 }
-                bb.enabled = enhanceEnabled && depth > 0 && !effectsSuppressed
+                bb.enabled = enhanceEnabled && toneLift > 0 && !effectsSuppressed
             } catch (_: Exception) {}
         }
     }
 
     /** Nearest-band lookup so the legacy Equalizer follows the same curve. */
     private fun gainAtFrequency(gains: FloatArray, hz: Float): Float {
-        val index = EQ_CUTOFFS.indexOfFirst { hz <= it }
+        val index = Voicing.EQ_CUTOFFS.indexOfFirst { hz <= it }
         return gains[if (index < 0) gains.lastIndex else index]
     }
 
@@ -934,7 +745,7 @@ class AudioController(private val context: Context) {
                 return
             }
             val space = if (enhanceEnabled) preset.space else 0f
-            val depthMix = (depth / 100f * 0.6f + space * 0.4f).coerceIn(0f, 1f)
+            val depthMix = (toneLift / 100f * 0.6f + space * 0.4f).coerceIn(0f, 1f)
             val routeScale = if (onHeadphones) 1f else 0.4f
             val spatialScale = if (hardware.isSpatializerActive) 0.3f else 1f
             val strength = (depthMix * 1000 * routeScale * spatialScale)
@@ -950,23 +761,7 @@ class AudioController(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    private fun tickVisualizer() {
-        try {
-            visualizer?.enabled = false
-            if (boostLevel > 0f || enhanceEnabled || normalizeActive) visualizer?.enabled = true
-        } catch (_: Exception) {}
-    }
-
-    fun applyVolume(level: Int) {
-        val max = getMaxVolume()
-        audioManager.setStreamVolume(
-            AudioManager.STREAM_MUSIC,
-            ((level.toFloat() / 100) * max).toInt(),
-            0
-        )
-    }
-
-    fun restartAudioPlayback() {
+    private fun restartAudioPlayback() {
         audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
         audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
         handler.postDelayed({
@@ -1009,12 +804,12 @@ class AudioController(private val context: Context) {
         // before applyAll().
         route = HardwareProfile.routeForDeviceType(activeDevice.type)
         codecTier = hardware.codecTier(activeDevice)
-        detectedEarbud = HardwareProfile.EarbudModel.match(activeDevice.productName)
 
+        // No playback kick here. A route change is exactly when the platform pauses players
+        // (headphones unplugged → "becoming noisy"), and a PLAY key sent now would resume them
+        // out of the new output. See kickPlaybackIfNeeded().
         setupEffects()
-        hasRestarted = false
         applyAll()
-        restartIfNeeded()
         onHeadroomChanged?.invoke()
         emitCurrentDevice()
 
@@ -1100,7 +895,6 @@ class AudioController(private val context: Context) {
 
     fun getDeviceSummary(): String {
         val parts = hardware.summaryParts().toMutableList()
-        detectedEarbud?.let { parts.add(it.label) }
         parts.add(context.getString(
             R.string.engine_label,
             ltr(if (limiterAvailable) "DynamicsProcessing" else "Equalizer")
@@ -1151,11 +945,6 @@ class AudioController(private val context: Context) {
         hardware.isSpatializerActive -> context.getString(R.string.hardware_spatializer_note)
         else -> null
     }
-
-    /** What the earbud correction is currently doing, for the switch's supporting line. */
-    fun earbudProfileSummary(): String = detectedEarbud?.let {
-        context.getString(R.string.earbud_detected, it.label)
-    } ?: context.getString(R.string.earbud_generic)
 
     fun release() {
         handler.removeCallbacksAndMessages(null)

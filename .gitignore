@@ -8,3 +8,5 @@ local.properties
 .DS_Store
 /.idea
 .kotlin
+# Screenshots pulled off test devices while debugging
+/device_screen*.png

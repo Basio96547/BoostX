@@ -133,6 +133,43 @@ class LookaheadLimiterTest {
         }
     }
 
+    /**
+     * The lookahead is spent on the attack: gain reduction glides across the whole window
+     * instead of landing on one sample. A one-sample gain step is a discontinuity in the
+     * waveform — a click on every transient the limiter catches.
+     */
+    @Test
+    fun `gain reduction ramps across the lookahead instead of stepping`() {
+        val limiter = limiter()
+        val frames = 4800
+        // DC, so the applied gain can be read straight off the output: out = in × gain.
+        val buffer = FloatArray(frames * CHANNELS)
+        for (frame in 0 until frames) {
+            val level = if (frame < 2400) 0.5f else 4f
+            buffer[frame * CHANNELS] = level
+            buffer[frame * CHANNELS + 1] = level
+        }
+        val input = buffer.copyOf()
+
+        limiter.process(buffer, frames)
+
+        val delay = limiter.lookaheadFrames
+        var largestDrop = 0f
+        for (frame in delay + 1 until frames) {
+            val gainNow = buffer[frame * CHANNELS] / input[(frame - delay) * CHANNELS]
+            val gainBefore = buffer[(frame - 1) * CHANNELS] / input[(frame - 1 - delay) * CHANNELS]
+            largestDrop = maxOf(largestDrop, gainBefore - gainNow)
+        }
+        // The full reduction (1 → ceiling / 4) spread over the window is the most any single
+        // frame may take.
+        val allowed = (1f - CEILING / 4f) / (delay + 1)
+        assertTrue(
+            "largest single-frame gain drop was $largestDrop, allowed $allowed",
+            largestDrop <= allowed + 1e-4f
+        )
+        assertTrue("peak was ${peakOf(buffer)}", peakOf(buffer) <= CEILING + TOLERANCE)
+    }
+
     /** One gain for both channels, so the image cannot move when the limiter engages. */
     @Test
     fun `gain reduction is stereo-linked`() {

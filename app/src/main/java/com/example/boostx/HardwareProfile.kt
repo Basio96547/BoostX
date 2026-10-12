@@ -1,5 +1,6 @@
 package com.example.boostx
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
@@ -7,6 +8,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 /**
  * Everything BoostX knows about the silicon and the transducers it is driving.
@@ -38,36 +40,12 @@ class HardwareProfile(private val context: Context) {
      */
     enum class CodecTier { LDAC_HIRES, LDAC, APTX_ADAPTIVE, LE_LC3, HIRES_PCM, A2DP_STANDARD, UNKNOWN }
 
-    /**
-     * Earbuds we have a measured correction for, matched on the Bluetooth name the device
-     * reports. The curve has one entry per pre-EQ band (sub · low-mid · mid · presence ·
-     * detail · air) and is added on top of whatever preset is selected.
-     */
-    enum class EarbudModel(val matcher: Regex, val label: String, val correction: FloatArray) {
-        /**
-         * Baseus Bass EP10 Pro — 10 mm dynamic driver, LDAC/AAC/SBC.
-         *
-         * It is a "Bass" model and voiced like one: a large low-end shelf that runs well into
-         * the low mids, which thickens male vocals and buries detail. The correction takes the
-         * shelf back down, clears the 120–320 Hz mud, and spends the driver's real top-end
-         * extension on presence and air instead of more bass.
-         */
-        BASEUS_BASS_EP10_PRO(
-            Regex("""baseus.*ep\s*-?\s*10\s*pro|bass\s*ep\s*-?\s*10""", RegexOption.IGNORE_CASE),
-            "Baseus Bass EP10 Pro",
-            floatArrayOf(-3.0f, -2.5f, 0f, 1.0f, 1.5f, 2.0f)
-        );
-
-        companion object {
-            fun match(productName: CharSequence?): EarbudModel? {
-                val name = productName?.toString() ?: return null
-                return entries.firstOrNull { it.matcher.containsMatchIn(name) }
-            }
-        }
-    }
-
     companion object {
-        /** True-peak ceiling the limiter holds. Nothing may be louder than this, ever. */
+        /**
+         * Peak ceiling at the end of the chain, in dBFS. The software chain's lookahead limiter
+         * holds it exactly; the platform limiter detects RMS rather than peaks, so
+         * [AudioController] sets its threshold a margin below this.
+         */
         const val LIMITER_CEILING_DB = -1f
 
         /**
@@ -92,11 +70,10 @@ class HardwareProfile(private val context: Context) {
          * only exists from API 31 and OEMs are inconsistent about what they put in it.
          *
          * Snapdragon only. This build targets two devices — Galaxy S21 (`lahaina`) and
-         * Galaxy S25 Ultra (`sun`) — and the whole engine is now built on that assumption:
-         * `abiFilters` is arm64-v8a alone, and the neural stage benchmarks a Hexagon NPU it
-         * knows is present. Non-Qualcomm boards used to be listed here too; they only ever fed
-         * a display label, and keeping them implied a breadth of support the rest of the code
-         * no longer has. Anything unrecognised still falls through to
+         * Galaxy S25 Ultra (`sun`) — and `abiFilters` is arm64-v8a alone on that assumption.
+         * Non-Qualcomm boards used to be listed here too; they only ever fed a display label,
+         * and keeping them implied a breadth of support the rest of the code does not have.
+         * Anything unrecognised still falls through to
          * [Tier.MAINSTREAM] and its conservative ceiling, which is the correct answer for a
          * chip nobody tested.
          */
@@ -178,13 +155,6 @@ class HardwareProfile(private val context: Context) {
             status == PowerManager.THERMAL_STATUS_CRITICAL -> 0.4f
             else -> 0.25f
         }
-
-        /**
-         * Correction for an unrecognised 10 mm dynamic driver — the size most true-wireless
-         * earbuds use. Same shape as the measured curves but half-strength, because it is a
-         * guess about the class rather than a measurement of the model.
-         */
-        val GENERIC_10MM_CORRECTION = floatArrayOf(-2.0f, -1.5f, 0f, 0.8f, 1.2f, 1.5f)
 
         /**
          * Lossy codecs spend their smallest bit allocation on the top octave, so lifting air
@@ -332,7 +302,11 @@ class HardwareProfile(private val context: Context) {
 
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
 
-    /** Latest known throttling level; [PowerManager.THERMAL_STATUS_NONE] until told otherwise. */
+    /**
+     * Latest known throttling level; [PowerManager.THERMAL_STATUS_NONE] until told otherwise.
+     * The constant is inlined as 0 at compile time, so reading it is safe below API 29 too.
+     */
+    @SuppressLint("InlinedApi")
     var thermalStatus: Int = PowerManager.THERMAL_STATUS_NONE
         private set
 
@@ -452,7 +426,9 @@ class HardwareProfile(private val context: Context) {
 
         val topRate = rates.maxOrNull() ?: return ""
         val khz = topRate / 1000f
-        val rateText = if (khz % 1f == 0f) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+        // Pinned to Locale.US for the same reason as everything in Format: one digit system.
+        val rateText = if (khz % 1f == 0f) "${khz.toInt()} kHz"
+                       else String.format(Locale.US, "%.1f kHz", khz)
         return if (channels > 0) "$rateText · ${channels}ch" else rateText
     }
 

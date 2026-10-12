@@ -1,12 +1,13 @@
 package com.example.boostx.capture
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
@@ -17,7 +18,7 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.graphics.toColorInt
+import androidx.core.content.ContextCompat
 import com.example.boostx.Format
 import com.example.boostx.R
 import com.google.android.material.button.MaterialButton
@@ -26,9 +27,8 @@ import com.google.android.material.materialswitch.MaterialSwitch
 /**
  * The system-wide capture card: setup state, the one-time shell commands, and the switch.
  *
- * Kept apart from `MainActivity` for the same reason the neural card is — the activity already
- * owns the playback controls and does not need a MediaProjection result contract and a service
- * poller bolted onto it as well.
+ * Kept apart from `MainActivity` — the activity already owns the playback controls and does not
+ * need a MediaProjection result contract and a service poller bolted onto it as well.
  *
  * Attach from `onCreate` (the projection launcher registers an activity result, which must
  * happen before the activity is STARTED) and forward `onResume` / `onPause` / `onDestroy`.
@@ -36,10 +36,16 @@ import com.google.android.material.materialswitch.MaterialSwitch
 internal class CapturePanel(private val activity: AppCompatActivity) {
 
     private companion object {
-        const val ACTIVE = "#CCFF00"
-        const val ACTIVE_TRACK = "#666600"
         const val STATUS_POLL_MS = 1000L
     }
+
+    // Single-sourced from colors.xml — see the matching set in MainActivity.
+    private val colorAccent by lazy { ContextCompat.getColor(activity, R.color.neon_yellow) }
+    private val colorAccentDim by lazy { ContextCompat.getColor(activity, R.color.accent_dim) }
+    private val colorInactiveThumb by lazy { ContextCompat.getColor(activity, R.color.text_tertiary) }
+    private val colorInactiveTrack by lazy { ContextCompat.getColor(activity, R.color.surface_outline) }
+    private val colorTextActive by lazy { ContextCompat.getColor(activity, R.color.white) }
+    private val colorTextInactive by lazy { ContextCompat.getColor(activity, R.color.text_secondary) }
 
     private lateinit var card: View
     private lateinit var statusText: TextView
@@ -52,11 +58,19 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
     private lateinit var copyButton: MaterialButton
 
     private lateinit var projectionLauncher: ActivityResultLauncher<Intent>
+    private lateinit var permissionLauncher: ActivityResultLauncher<String>
 
     private val handler = Handler(Looper.getMainLooper())
 
     /** Suppresses the service call while the poller writes the switch's own state back. */
     private var syncing = false
+
+    /**
+     * Why the last start attempt went nowhere, when the refusal happened here rather than in
+     * the service — so the poller, which only knows the service's status, does not paint over
+     * it a second later. Cleared by the next attempt.
+     */
+    private var notice: Int? = null
 
     private val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
@@ -95,9 +109,16 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
             if (result.resultCode == Activity.RESULT_OK && data != null) {
                 SystemAudioService.start(activity, result.resultCode, data)
             } else {
-                setSwitchSilently(false)
-                showStatus(R.string.capture_no_projection, active = false)
+                refuse(R.string.capture_no_projection)
             }
+        }
+
+        // Playback capture counts as recording even though it never opens the microphone, so
+        // the permission is asked for here, when the feature is switched on — not at launch.
+        permissionLauncher = activity.registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) requestProjection() else refuse(R.string.capture_needs_record_permission)
         }
 
         switch.setOnCheckedChangeListener { _, isChecked ->
@@ -136,19 +157,36 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
         // not a boolean field that happens to hold the same answer, and every SystemAudioService
         // reference below is Android 10+ API.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        notice = null
 
         val setup = ShellSetup.state(activity)
         if (!setup.hasDump) {
-            setSwitchSilently(false)
-            showStatus(R.string.capture_needs_setup, active = false)
+            refuse(R.string.capture_needs_setup)
             return
         }
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        requestProjection()
+    }
+
+    private fun requestProjection() {
         val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
             as MediaProjectionManager
         // Still goes through the consent intent even when the PROJECT_MEDIA app-op is allowed —
         // the op is what lets the system approve it without putting a dialog in front of the
         // user, not a way to skip the request.
         projectionLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    /** A start that ended before the service got involved: switch back off and say why. */
+    private fun refuse(message: Int) {
+        notice = message
+        setSwitchSilently(false)
+        showStatus(message, active = false)
     }
 
     /**
@@ -176,10 +214,16 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
         if (switch.isChecked != running) setSwitchSilently(running)
         paint(running)
 
+        val pending = notice
+        if (pending != null && !running) {
+            showStatus(pending, active = false)
+            return
+        }
+
         when (SystemAudioService.status) {
             SystemAudioService.Status.RUNNING -> {
                 val packages = SystemAudioService.activePackages
-                statusText.setTextColor(ACTIVE.toColorInt())
+                statusText.setTextColor(colorAccent)
                 statusText.text = if (packages.isEmpty()) {
                     activity.getString(R.string.capture_running_none)
                 } else {
@@ -203,6 +247,9 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
             SystemAudioService.Status.CAPTURE_REFUSED ->
                 showStatus(R.string.capture_refused, active = false)
 
+            SystemAudioService.Status.CONTROL_LOST ->
+                showStatus(R.string.capture_control_lost, active = false)
+
             SystemAudioService.Status.IDLE ->
                 if (setup.isComplete) {
                     showStatus(R.string.capture_setup_done, active = true)
@@ -213,7 +260,7 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
     }
 
     private fun showStatus(resId: Int, active: Boolean) {
-        statusText.setTextColor(if (active) ACTIVE.toColorInt() else Color.GRAY)
+        statusText.setTextColor(if (active) colorAccent else colorTextInactive)
         statusText.text = activity.getString(resId)
     }
 
@@ -225,9 +272,9 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
 
     private fun paint(on: Boolean) {
         switch.thumbTintList =
-            ColorStateList.valueOf(if (on) ACTIVE.toColorInt() else Color.GRAY)
+            ColorStateList.valueOf(if (on) colorAccent else colorInactiveThumb)
         switch.trackTintList =
-            ColorStateList.valueOf(if (on) ACTIVE_TRACK.toColorInt() else Color.DKGRAY)
-        label.setTextColor(if (on) Color.WHITE else Color.GRAY)
+            ColorStateList.valueOf(if (on) colorAccentDim else colorInactiveTrack)
+        label.setTextColor(if (on) colorTextActive else colorTextInactive)
     }
 }

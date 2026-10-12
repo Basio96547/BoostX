@@ -1,15 +1,16 @@
 package com.example.boostx
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Color
+import android.database.ContentObserver
 import android.graphics.Typeface
-import android.net.Uri
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -35,8 +36,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.toColorInt
-import com.example.boostx.ai.NeuralPanel
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.boostx.capture.CapturePanel
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
@@ -50,39 +54,27 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** Half-step resolution on the 0–10 boost scale ≈ 0.15 dB per notch. */
         private const val GRADUAL_STEP = 0.5f
-    }
 
-    /**
-     * The neural card owns its own views, worker thread and service polling — this activity
-     * only forwards lifecycle to it.
-     */
-    private val neuralPanel = NeuralPanel(this)
+        private const val KEY_GRADUAL = "gradual_boost"
+        private const val KEY_BATTERY_PROMPTED = "battery_prompt_shown"
+    }
 
     /** System-wide capture: setup state, the shell commands, and the on/off switch. */
     private val capturePanel = CapturePanel(this)
 
     private lateinit var boostSlider: Slider
     private lateinit var volumeSlider: Slider
-    private lateinit var claritySlider: Slider
-    private lateinit var depthSlider: Slider
     private lateinit var balanceSlider: Slider
     private lateinit var gradualBoostSwitch: MaterialSwitch
     private lateinit var bootStartSwitch: MaterialSwitch
     private lateinit var enhanceSwitch: MaterialSwitch
-    private lateinit var normalizeSwitch: MaterialSwitch
     private lateinit var callBoostSwitch: MaterialSwitch
-    private lateinit var earbudModeSwitch: MaterialSwitch
     private lateinit var gamingModeSwitch: MaterialSwitch
-    private lateinit var earbudModeText: TextView
     private lateinit var gamingModeText: TextView
-    private lateinit var earbudModeHint: TextView
-    private lateinit var normalizeText: TextView
     private lateinit var callBoostText: TextView
     private lateinit var bootStartText: TextView
     private lateinit var boostTextView: TextView
     private lateinit var volumeTextView: TextView
-    private lateinit var clarityTextView: TextView
-    private lateinit var depthTextView: TextView
     private lateinit var balanceLevelTextView: TextView
     private lateinit var enhanceTitle: TextView
     private lateinit var enhancePanel: LinearLayout
@@ -114,72 +106,93 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var audioService: AudioBoostService? = null
+
+    /**
+     * True from bindService() until unbindService() — *requested*, not merely connected. Tied to
+     * the connection callback instead, an activity stopped before the service connected never
+     * unbound, and the late connection then wired a listener into a stopped activity.
+     */
     private var isBound = false
 
-    private val profileManager by lazy { DeviceProfileManager(this) }
-    private var currentProfileKey: String? = null
-    private var currentDeviceName: String = ""
+    /**
+     * True while the controls are being written from saved or service state. The listeners
+     * still restyle, but do not send the value back to the service it just came from.
+     */
+    private var syncing = false
+
+    /** True while a finger is on the volume slider — external volume changes wait for it. */
+    private var volumeTracking = false
+
+    // Switch/text on-off styling, resolved once from colors.xml rather than re-parsed from a
+    // hex literal at every toggle — one source of truth shared with the XML defaults.
+    private val colorAccent by lazy { ContextCompat.getColor(this, R.color.neon_yellow) }
+    private val colorAccentDim by lazy { ContextCompat.getColor(this, R.color.accent_dim) }
+    private val colorDanger by lazy { ContextCompat.getColor(this, R.color.accent_danger) }
+    private val colorWarning by lazy { ContextCompat.getColor(this, R.color.accent_warning) }
+    private val colorInactiveThumb by lazy { ContextCompat.getColor(this, R.color.text_tertiary) }
+    private val colorInactiveTrack by lazy { ContextCompat.getColor(this, R.color.surface_outline) }
+    private val colorTextActive by lazy { ContextCompat.getColor(this, R.color.white) }
+    private val colorTextInactive by lazy { ContextCompat.getColor(this, R.color.text_secondary) }
+    private val colorDialogSurface by lazy { ContextCompat.getColor(this, R.color.dialog_surface) }
+
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     private val handler = Handler(Looper.getMainLooper())
     private val deviceInfoRunnable = object : Runnable {
         override fun run() {
             updateOutputDeviceInfoUI()
+            // Fallback for ROMs that do not report volume changes through Settings.System.
+            syncVolumeFromSystem()
             handler.postDelayed(this, 1800)
+        }
+    }
+
+    /**
+     * Follows the media volume as the hardware keys, other apps or the system change it, so
+     * the slider always shows the real level rather than the last one set from here.
+     */
+    private val volumeObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) = syncVolumeFromSystem()
+    }
+
+    private val serviceListener = object : AudioBoostService.Listener {
+        override fun onSettingsChanged() = syncControlsFromService()
+
+        override fun onOutputChanged() = updateProfileBar()
+
+        override fun onEffectsAvailabilityChanged() =
+            showEffectsFailedBanner(audioService?.audioController?.effectsFailed == true)
+
+        override fun onHeadroomChanged() {
+            // The gain budget moves with the output route and with SoC throttling — keep the
+            // readout honest instead of showing a ceiling that is no longer being applied.
+            updateHardwareCard()
+            updateBoostUI(boostSlider.value)
         }
     }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val binder = service as AudioBoostService.LocalBinder
-            audioService = binder.getService()
-            isBound = true
+            val boostService = (service as AudioBoostService.LocalBinder).getService()
+            audioService = boostService
             serviceStatusView.text = getString(R.string.service_running)
+            boostService.listener = serviceListener
 
-            // Wire device-change callback into the running AudioController
-            audioService?.audioController?.onDeviceChanged = { key, deviceName, isBt ->
-                currentProfileKey = key
-                currentDeviceName = deviceName
-                runOnUiThread { showDeviceProfileBar(key, deviceName, isBt) }
-            }
-            audioService?.audioController?.onDeviceRemoved = {
-                currentProfileKey = null
-                runOnUiThread { deviceProfileBar.visibility = View.GONE }
-            }
-
-            // Wire the effects-failure banner — and reflect state that may have already
-            // changed before the UI attached (e.g. service already retried and gave up).
-            audioService?.audioController?.onEffectsFailed = {
-                runOnUiThread { showEffectsFailedBanner(true) }
-            }
-            audioService?.audioController?.onEffectsRecovered = {
-                runOnUiThread { showEffectsFailedBanner(false) }
-            }
-            showEffectsFailedBanner(audioService?.audioController?.effectsFailed == true)
-
-            // The gain budget moves with the output route and with SoC throttling — keep the
-            // readout honest instead of showing a ceiling that is no longer being applied.
-            audioService?.audioController?.onHeadroomChanged = {
-                runOnUiThread {
-                    updateHardwareCard()
-                    updateBoostUI(boostSlider.value)
-                }
-            }
-
-            audioService?.audioController?.let { ctrl ->
-                syncBoostCeiling(ctrl)
-                // The service found the output long before this activity bound to it, so ask
-                // for the state we missed rather than waiting for the next change.
-                ctrl.describeCurrentDevice()?.let { outputDeviceTextView.text = it }
-                ctrl.emitCurrentDevice()
-            }
+            // The service may have changed things while no UI was attached — a device profile
+            // loaded, the tile toggled boost. It is the source of truth; read it back.
+            syncControlsFromService()
+            updateProfileBar()
+            showEffectsFailedBanner(boostService.audioController.effectsFailed)
+            // The service found the output long before this activity bound to it.
+            boostService.audioController.describeCurrentDevice()?.let { outputDeviceTextView.text = it }
             showEngineHint()
             updateHardwareCard()
             updateBoostUI(boostSlider.value)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            // The binding itself stays requested; the system reconnects if the service returns.
             audioService = null
-            isBound = false
             serviceStatusView.text = getString(R.string.service_stopped)
         }
     }
@@ -187,43 +200,60 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTheme(R.style.Theme_BoostX)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+        applyEdgeToEdgeInsets()
 
         checkPermissions()
         bindViews()
         setupSliders()
         loadSavedState()
-        checkBatteryOptimizations()
+        // Once per launch at most — not again on every rotation.
+        if (savedInstanceState == null) maybePromptBatteryOptimization(onlyOnce = true)
 
-        // Must be attached from onCreate: it registers an activity result for the file picker,
-        // and that is only legal before the activity reaches STARTED.
-        neuralPanel.attach()
+        // Must be attached from onCreate: it registers activity results (permission, projection
+        // consent), and that is only legal before the activity reaches STARTED.
         capturePanel.attach()
     }
 
+    /**
+     * From Android 15 (targetSdk 35+) the system draws edge-to-edge by default — content would
+     * sit under the status bar and gesture/nav bar with no adjustment. Adds the system bars'
+     * insets on top of the layout's own 20dp padding rather than replacing it, and re-applies
+     * on every pass (rotation, IME) instead of accumulating.
+     */
+    private fun applyEdgeToEdgeInsets() {
+        val root = findViewById<View>(R.id.rootLayout)
+        val basePadding = root.paddingLeft
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                basePadding + bars.left,
+                basePadding + bars.top,
+                basePadding + bars.right,
+                basePadding + bars.bottom
+            )
+            insets
+        }
+    }
+
+    // The touch listener returns false, so the button's own onTouchEvent still runs and still
+    // performs the click (and its accessibility event) on ACTION_UP — the hold is layered on top.
+    @SuppressLint("ClickableViewAccessibility")
     private fun bindViews() {
         boostSlider = findViewById(R.id.boostSlider)
         volumeSlider = findViewById(R.id.volumeSlider)
-        claritySlider = findViewById(R.id.claritySlider)
-        depthSlider = findViewById(R.id.depthSlider)
         balanceSlider = findViewById(R.id.balanceSlider)
         gradualBoostSwitch = findViewById(R.id.gradualBoostSwitch)
         bootStartSwitch = findViewById(R.id.bootStartSwitch)
         enhanceSwitch = findViewById(R.id.enhanceSwitch)
-        normalizeSwitch = findViewById(R.id.normalizeSwitch)
         callBoostSwitch = findViewById(R.id.callBoostSwitch)
-        earbudModeSwitch = findViewById(R.id.earbudModeSwitch)
         gamingModeSwitch = findViewById(R.id.gamingModeSwitch)
-        earbudModeText = findViewById(R.id.earbudModeText)
         gamingModeText = findViewById(R.id.gamingModeText)
-        earbudModeHint = findViewById(R.id.earbudModeHint)
-        normalizeText = findViewById(R.id.normalizeText)
         callBoostText = findViewById(R.id.callBoostText)
         bootStartText = findViewById(R.id.bootStartText)
         boostTextView = findViewById(R.id.boostLevel)
         volumeTextView = findViewById(R.id.volumeLevel)
-        clarityTextView = findViewById(R.id.clarityLevel)
-        depthTextView = findViewById(R.id.depthLevel)
         balanceLevelTextView = findViewById(R.id.balanceLevel)
         enhanceTitle = findViewById(R.id.enhanceTitle)
         enhancePanel = findViewById(R.id.enhancePanel)
@@ -281,115 +311,140 @@ class MainActivity : AppCompatActivity() {
 
         gradualBoostSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleGradualBoostSwitch(isChecked, originalProps)
-            saveBoolean("gradual_boost", isChecked)
+            if (!syncing) saveBoolean(KEY_GRADUAL, isChecked)
         }
 
         bootStartSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleBootStartSwitch(isChecked)
-            saveBoolean("boot_start", isChecked)
+            if (syncing) return@setOnCheckedChangeListener
+            saveBoolean(AudioBoostService.KEY_BOOT_START, isChecked)
+            // Start-on-boot is the feature battery optimisation actually breaks, so this is
+            // where asking for the exemption makes sense to the user.
+            if (isChecked) maybePromptBatteryOptimization(onlyOnce = false)
         }
 
         enhanceSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleEnhanceSwitch(isChecked)
-            audioService?.setEnhanceEnabled(isChecked)
-        }
-
-        normalizeSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleAccentSwitch(normalizeSwitch, normalizeText, isChecked)
-            audioService?.setNormalizeEnabled(isChecked)
+            if (!syncing) audioService?.setEnhanceEnabled(isChecked)
         }
 
         callBoostSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleAccentSwitch(callBoostSwitch, callBoostText, isChecked)
-            audioService?.setCallBoostEnabled(isChecked)
-        }
-
-        earbudModeSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleAccentSwitch(earbudModeSwitch, earbudModeText, isChecked)
-            audioService?.setEarbudProfileEnabled(isChecked)
-            updateEarbudHint()
+            if (!syncing) audioService?.setCallBoostEnabled(isChecked)
         }
 
         gamingModeSwitch.setOnCheckedChangeListener { _, isChecked ->
             handleAccentSwitch(gamingModeSwitch, gamingModeText, isChecked)
-            audioService?.setGamingModeEnabled(isChecked)
+            if (!syncing) audioService?.setGamingModeEnabled(isChecked)
             updateHardwareCard()
         }
 
         presetGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
+            if (!isChecked || syncing) return@addOnButtonCheckedListener
             presetButtons.firstOrNull { it.first == checkedId }?.let { (_, preset) ->
                 audioService?.applyPreset(preset)
             }
         }
 
-        boostSlider.addOnChangeListener { _, value, _ -> applyBoost(value) }
-        volumeSlider.addOnChangeListener { _, value, _ -> applyVolume(value.toInt()) }
-        claritySlider.addOnChangeListener { _, value, _ -> applyClarity(value.toInt()) }
-        depthSlider.addOnChangeListener { _, value, _ -> applyDepth(value.toInt()) }
-        balanceSlider.addOnChangeListener { _, value, _ -> applyBalance(value.toInt()) }
+        // Only a change the user made goes to the service. Values written from saved or
+        // service state just redraw — sending them back is how stale values used to win.
+        boostSlider.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) applyBoost(value) else updateBoostUI(value)
+        }
+        balanceSlider.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) applyBalance(value.toInt()) else updateBalanceUI(value.toInt())
+        }
+
+        // The volume slider is a remote for the system media volume, nothing more: it reads the
+        // real level and only ever writes when a finger moves it.
+        volumeSlider.addOnChangeListener { _, value, fromUser ->
+            updateVolumeUI(value.roundToInt())
+            if (fromUser) setSystemVolumePercent(value.roundToInt())
+        }
+        volumeSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) {
+                volumeTracking = true
+            }
+
+            override fun onStopTrackingTouch(slider: Slider) {
+                volumeTracking = false
+                // Snap to the step the system actually landed on.
+                syncVolumeFromSystem()
+            }
+        })
     }
 
     private fun loadSavedState() {
         val prefs = getSharedPreferences(AudioBoostService.PREFS, Context.MODE_PRIVATE)
-        val savedBoost = migrateBoostScale(prefs.getFloat(AudioBoostService.KEY_BOOST, 0f))
-        val savedVolume = prefs.getFloat(AudioBoostService.KEY_VOLUME, 100f)
-        val savedGradual = prefs.getBoolean("gradual_boost", false)
-        val savedBootStart = prefs.getBoolean("boot_start", false)
-        val savedClarity = prefs.getInt(AudioBoostService.KEY_CLARITY, 0)
-        val savedDepth = prefs.getInt(AudioBoostService.KEY_DEPTH, 0)
+        val savedBoost = AudioController.migrateBoost(prefs.getFloat(AudioBoostService.KEY_BOOST, 0f))
+        val savedGradual = prefs.getBoolean(KEY_GRADUAL, false)
+        val savedBootStart = prefs.getBoolean(AudioBoostService.KEY_BOOT_START, false)
         val savedBalance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0)
         val savedEnhance = prefs.getBoolean(AudioBoostService.KEY_ENHANCE, false)
-        val savedNormalize = prefs.getBoolean(AudioBoostService.KEY_NORMALIZE, false)
         val savedCallBoost = prefs.getBoolean(AudioBoostService.KEY_CALL_BOOST, false)
+        val savedGaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
         val savedPreset = AudioController.Preset.fromKey(
             prefs.getString(AudioBoostService.KEY_PRESET, null)
         )
 
-        gradualBoostSwitch.isChecked = savedGradual
-        handleGradualBoostSwitch(savedGradual, emptyMap())
+        syncing = true
+        try {
+            gradualBoostSwitch.isChecked = savedGradual
+            handleGradualBoostSwitch(savedGradual, emptyMap())
 
-        bootStartSwitch.isChecked = savedBootStart
-        handleBootStartSwitch(savedBootStart)
+            bootStartSwitch.isChecked = savedBootStart
+            handleBootStartSwitch(savedBootStart)
 
-        enhanceSwitch.isChecked = savedEnhance
-        handleEnhanceSwitch(savedEnhance)
+            enhanceSwitch.isChecked = savedEnhance
+            handleEnhanceSwitch(savedEnhance)
 
-        normalizeSwitch.isChecked = savedNormalize
-        handleAccentSwitch(normalizeSwitch, normalizeText, savedNormalize)
+            callBoostSwitch.isChecked = savedCallBoost
+            handleAccentSwitch(callBoostSwitch, callBoostText, savedCallBoost)
 
-        callBoostSwitch.isChecked = savedCallBoost
-        handleAccentSwitch(callBoostSwitch, callBoostText, savedCallBoost)
+            gamingModeSwitch.isChecked = savedGaming
+            handleAccentSwitch(gamingModeSwitch, gamingModeText, savedGaming)
 
-        val savedEarbud = prefs.getBoolean(AudioBoostService.KEY_EARBUD_PROFILE, false)
-        earbudModeSwitch.isChecked = savedEarbud
-        handleAccentSwitch(earbudModeSwitch, earbudModeText, savedEarbud)
+            presetGroup.check(buttonFor(savedPreset))
+            resetPresetScroll()
 
-        val savedGaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
-        gamingModeSwitch.isChecked = savedGaming
-        handleAccentSwitch(gamingModeSwitch, gamingModeText, savedGaming)
-
-        presetGroup.check(
-            presetButtons.firstOrNull { it.second == savedPreset }?.first ?: R.id.presetBalanced
-        )
-        resetPresetScroll()
-
-        boostSlider.value = snapToStep(savedBoost, boostSlider)
-        volumeSlider.value = savedVolume.coerceIn(volumeSlider.valueFrom, volumeSlider.valueTo)
-        claritySlider.value = snapToStep(savedClarity.toFloat(), claritySlider)
-        depthSlider.value = snapToStep(savedDepth.toFloat(), depthSlider)
-        balanceSlider.value = snapToStep(savedBalance.toFloat(), balanceSlider)
+            boostSlider.value = snapToStep(savedBoost, boostSlider)
+            balanceSlider.value = snapToStep(savedBalance.toFloat(), balanceSlider)
+        } finally {
+            syncing = false
+        }
 
         updateBoostUI(boostSlider.value)
-        updateVolumeUI(savedVolume.toInt())
-        updateClarityUI(savedClarity)
-        updateDepthUI(savedDepth)
-        updateBalanceUI(savedBalance)
+        updateBalanceUI(balanceSlider.value.toInt())
+        syncVolumeFromSystem()
     }
 
-    /** Builds before the 10 % ceiling stored boost on a 0–100 scale — rescale it once. */
-    private fun migrateBoostScale(saved: Float): Float =
-        if (saved > AudioController.MAX_BOOST_PERCENT) saved / 10f else saved
+    /** Writes the service's live state into the controls without sending any of it back. */
+    private fun syncControlsFromService() {
+        val ctrl = audioService?.audioController ?: return
+        syncing = true
+        try {
+            enhanceSwitch.isChecked = ctrl.enhanceEnabled
+            handleEnhanceSwitch(ctrl.enhanceEnabled)
+
+            callBoostSwitch.isChecked = ctrl.callBoostEnabled
+            handleAccentSwitch(callBoostSwitch, callBoostText, ctrl.callBoostEnabled)
+
+            gamingModeSwitch.isChecked = ctrl.gamingModeEnabled
+            handleAccentSwitch(gamingModeSwitch, gamingModeText, ctrl.gamingModeEnabled)
+
+            presetGroup.check(buttonFor(ctrl.preset))
+
+            boostSlider.value = snapToStep(ctrl.boostLevel, boostSlider)
+            balanceSlider.value = snapToStep(ctrl.balance.toFloat(), balanceSlider)
+        } finally {
+            syncing = false
+        }
+        updateBoostUI(boostSlider.value)
+        updateBalanceUI(balanceSlider.value.toInt())
+    }
+
+    private fun buttonFor(preset: AudioController.Preset): Int =
+        presetButtons.firstOrNull { it.second == preset }?.first ?: R.id.presetBalanced
 
     /**
      * A HorizontalScrollView starts at scroll position zero, which is the *left* edge — the
@@ -414,34 +469,39 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         val intent = Intent(this, AudioBoostService::class.java)
+        // Starting an already-running service changes nothing in it — the engine keeps its
+        // state and the system volume is left alone.
         startForegroundService(intent)
-        bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        isBound = bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
     }
 
     override fun onStop() {
         super.onStop()
+        // Detach before unbinding: the service outlives this activity and must not keep it.
+        audioService?.listener = null
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
         }
+        audioService = null
     }
 
     override fun onResume() {
         super.onResume()
+        contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver)
+        syncVolumeFromSystem()
         handler.post(deviceInfoRunnable)
-        neuralPanel.onResume()
         capturePanel.onResume()
     }
 
     override fun onPause() {
         super.onPause()
+        contentResolver.unregisterContentObserver(volumeObserver)
         handler.removeCallbacks(deviceInfoRunnable)
-        neuralPanel.onPause()
         capturePanel.onPause()
     }
 
     override fun onDestroy() {
-        neuralPanel.onDestroy()
         capturePanel.onDestroy()
         super.onDestroy()
     }
@@ -452,23 +512,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyBoost(level: Float) {
         updateBoostUI(level)
-        // AudioBoostService.savePrefs() is the single owner of last_active_boost now too.
-        if (isBound) audioService?.applyBoost(level)
-    }
-
-    private fun applyVolume(level: Int) {
-        updateVolumeUI(level)
-        audioService?.applyVolume(level)
-    }
-
-    private fun applyClarity(level: Int) {
-        updateClarityUI(level)
-        audioService?.applyClarity(level)
-    }
-
-    private fun applyDepth(level: Int) {
-        updateDepthUI(level)
-        audioService?.applyDepth(level)
+        // AudioBoostService.savePrefs() is the single owner of last_active_boost.
+        audioService?.applyBoost(level)
     }
 
     private fun applyBalance(level: Int) {
@@ -476,30 +521,59 @@ class MainActivity : AppCompatActivity() {
         audioService?.applyBalance(level)
     }
 
+    // ──────────────────────────────────────────────────────────────────────────
+    // System media volume
+    // ──────────────────────────────────────────────────────────────────────────
+
+    private fun systemVolumePercent(): Int {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 0
+        return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max).roundToInt()
+    }
+
+    private fun setSystemVolumePercent(percent: Int) {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        try {
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                (percent / 100f * max).roundToInt(),
+                0
+            )
+        } catch (_: SecurityException) {
+            // Do Not Disturb can refuse the change; the observer puts the slider back.
+        }
+    }
+
+    private fun syncVolumeFromSystem() {
+        if (volumeTracking) return
+        val percent = systemVolumePercent().coerceIn(0, 100)
+        if (volumeSlider.value != percent.toFloat()) volumeSlider.value = percent.toFloat()
+        updateVolumeUI(percent)
+    }
+
     /**
      * The slider is a percentage of *this output's* headroom, so the percentage alone says
-     * nothing about how hard the engine is actually pushing — 10 % into a wired flagship and
-     * 10 % into the built-in speaker are different amounts of gain. Show the dB too.
+     * nothing about how hard the engine is actually pushing — 100 % into a wired flagship and
+     * 100 % into the built-in speaker are different amounts of gain. Show the dB too.
      */
     private fun updateBoostUI(level: Float) {
-        val ctrl = audioService?.audioController
-        val ceiling = ctrl?.gainCeilingDb
-        boostTextView.text = if (ctrl != null && ceiling != null && ceiling > 0f) {
+        val ceiling = audioService?.audioController?.gainCeilingDb
+        boostTextView.text = if (ceiling != null && ceiling > 0f) {
             getString(
                 R.string.boost_gain_format,
-                Format.percent(level),
+                Format.boost(level),
                 Format.db(level / AudioController.MAX_BOOST_PERCENT * ceiling)
             )
         } else {
-            getString(R.string.boost_value_format, Format.percent(level))
+            Format.boost(level)
         }
 
         // Thresholds sit on the 0–10 scale: past 7 is where a busy mix starts working the limiter.
         boostTextView.setTextColor(
             when {
-                level > 7f -> "#F92672".toColorInt()
-                level > 4f -> "#FFA500".toColorInt()
-                else -> Color.GRAY
+                level > 7f -> colorDanger
+                level > 4f -> colorWarning
+                else -> colorTextInactive
             }
         )
     }
@@ -522,32 +596,10 @@ class MainActivity : AppCompatActivity() {
             Format.db(ctrl.gainCeilingDb),
             ctrl.headroomQualifier()
         )
-        updateEarbudHint()
-    }
-
-    /**
-     * The earbud switch means different things depending on what is connected — a measured
-     * correction for buds we recognise, a class-average guess for anything else. Say which.
-     */
-    private fun updateEarbudHint() {
-        val ctrl = audioService?.audioController ?: return
-        earbudModeHint.text = if (earbudModeSwitch.isChecked) {
-            "${ctrl.earbudProfileSummary()}\n${getString(R.string.earbud_mode_hint)}"
-        } else {
-            getString(R.string.earbud_mode_hint)
-        }
     }
 
     private fun updateVolumeUI(level: Int) {
-        volumeTextView.text = "$level%"
-    }
-
-    private fun updateClarityUI(level: Int) {
-        clarityTextView.text = "$level%"
-    }
-
-    private fun updateDepthUI(level: Int) {
-        depthTextView.text = "$level%"
+        volumeTextView.text = Format.percent(level)
     }
 
     private fun updateBalanceUI(level: Int) {
@@ -559,44 +611,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleEnhanceSwitch(isChecked: Boolean) {
-        val active = "#CCFF00".toColorInt()
-        enhanceSwitch.thumbTintList = ColorStateList.valueOf(if (isChecked) active else Color.GRAY)
+        enhanceSwitch.thumbTintList =
+            ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
         enhanceSwitch.trackTintList =
-            ColorStateList.valueOf(if (isChecked) "#666600".toColorInt() else Color.DKGRAY)
-        enhanceTitle.setTextColor(if (isChecked) Color.WHITE else Color.GRAY)
+            ColorStateList.valueOf(if (isChecked) colorAccentDim else colorInactiveTrack)
+        enhanceTitle.setTextColor(if (isChecked) colorTextActive else colorTextInactive)
 
         // Controls stay visible when off so the panel does not jump around — just inert.
         enhancePanel.alpha = if (isChecked) 1f else 0.35f
         setPanelEnabled(enhancePanel, isChecked)
     }
 
-    /** Shared on/off styling for the simple accent switches (auto-loudness, call boost). */
+    /** Shared on/off styling for the simple accent switches (gaming mode, call boost). */
     private fun handleAccentSwitch(switch: MaterialSwitch, label: TextView, isChecked: Boolean) {
-        val active = "#CCFF00".toColorInt()
-        switch.thumbTintList = ColorStateList.valueOf(if (isChecked) active else Color.GRAY)
+        switch.thumbTintList =
+            ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
         switch.trackTintList =
-            ColorStateList.valueOf(if (isChecked) "#666600".toColorInt() else Color.DKGRAY)
-        label.setTextColor(if (isChecked) Color.WHITE else Color.GRAY)
+            ColorStateList.valueOf(if (isChecked) colorAccentDim else colorInactiveTrack)
+        label.setTextColor(if (isChecked) colorTextActive else colorTextInactive)
     }
 
     /** Shows or hides the "audio effects unavailable" banner without disturbing other UI. */
     private fun showEffectsFailedBanner(show: Boolean) {
         effectsFailedBanner.visibility = if (show) View.VISIBLE else View.GONE
-    }
-
-    /**
-     * The slider's range must match the device's real safety ceiling (lower on Dolby devices),
-     * or the displayed percentage and its danger-color coding describe a level that was never
-     * actually applied — the engine silently clamps past this without telling the UI.
-     */
-    private fun syncBoostCeiling(ctrl: AudioController) {
-        val ceiling = ctrl.maxSafeBoostLevel
-        if (boostSlider.valueTo == ceiling) return
-        if (boostSlider.value > ceiling) {
-            boostSlider.value = ceiling
-            applyBoost(ceiling)
-        }
-        boostSlider.valueTo = ceiling
     }
 
     /**
@@ -621,55 +658,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // Device profiles
+    // Device profiles — applied by the service; this only shows and saves them
     // ──────────────────────────────────────────────────────────────────────────
 
-    private fun showDeviceProfileBar(key: String, deviceName: String, isBt: Boolean) {
-        if (!isBt) { deviceProfileBar.visibility = View.GONE; return }
-        deviceProfileBar.visibility = View.VISIBLE
-        val hasSaved = profileManager.has(key)
-        deviceProfileText.text = if (hasSaved)
-            getString(R.string.profile_loaded, deviceName)
-        else
-            getString(R.string.profile_none, deviceName)
-
-        if (hasSaved) {
-            val profile = profileManager.load(key)!!
-
-            val boost = snapToStep(profile.boostLevel, boostSlider)
-            if (boostSlider.value != boost) {
-                boostSlider.value = boost
-                applyBoost(boost)
-            }
-
-            // Voicing is per-device too — headphones and speakers want different curves.
-            enhanceSwitch.isChecked = profile.enhance
-            presetGroup.check(
-                presetButtons.firstOrNull { it.second == profile.preset }?.first
-                    ?: R.id.presetBalanced
-            )
-            claritySlider.value = snapToStep(profile.clarity.toFloat(), claritySlider)
-            depthSlider.value = snapToStep(profile.depth.toFloat(), depthSlider)
+    private fun updateProfileBar() {
+        val service = audioService
+        val output = service?.currentOutput
+        if (output == null || !output.isBluetooth) {
+            deviceProfileBar.visibility = View.GONE
+            return
         }
+        deviceProfileBar.visibility = View.VISIBLE
+        deviceProfileText.text = getString(
+            if (service.hasProfileForCurrentOutput()) R.string.profile_loaded
+            else R.string.profile_none,
+            output.name
+        )
     }
 
     private fun saveCurrentProfile() {
-        val key = currentProfileKey ?: return
-        val preset = presetButtons.firstOrNull { it.first == presetGroup.checkedButtonId }?.second
-            ?: AudioController.Preset.BALANCED
-        profileManager.save(
-            key,
-            DeviceProfileManager.Profile(
-                boostLevel = boostSlider.value,
-                volumeLevel = volumeSlider.value.toInt(),
-                clarity = claritySlider.value.toInt(),
-                depth = depthSlider.value.toInt(),
-                preset = preset,
-                enhance = enhanceSwitch.isChecked
-            )
-        )
-        deviceProfileText.text = getString(R.string.profile_saved, currentDeviceName)
-        Toast.makeText(this, getString(R.string.profile_saved, currentDeviceName), Toast.LENGTH_SHORT).show()
+        val service = audioService ?: return
+        val output = service.currentOutput ?: return
+        if (!service.saveProfileForCurrentOutput()) return
+        val message = getString(R.string.profile_saved, output.name)
+        deviceProfileText.text = message
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -678,14 +691,14 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Gradual mode gives half-step resolution on the boost slider. The range itself
-     * stays pinned to the 10 % ceiling — only the step size and the thumb change.
+     * stays pinned to the full scale — only the step size and the thumb change.
      */
     @Suppress("UNCHECKED_CAST")
     private fun handleGradualBoostSwitch(isChecked: Boolean, original: Map<String, Any>) {
         if (isChecked) {
-            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf("#CCFF00".toColorInt())
-            gradualBoostSwitch.trackTintList = ColorStateList.valueOf("#666600".toColorInt())
-            gradualBoostSwitch.setTextColor(Color.WHITE)
+            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf(colorAccent)
+            gradualBoostSwitch.trackTintList = ColorStateList.valueOf(colorAccentDim)
+            gradualBoostSwitch.setTextColor(colorTextActive)
 
             boostSlider.stepSize = GRADUAL_STEP
             boostSlider.thumbRadius = volumeSlider.thumbRadius
@@ -696,14 +709,19 @@ class MainActivity : AppCompatActivity() {
             boostSlider.trackInsideCornerSize = volumeSlider.trackInsideCornerSize
             boostSlider.isTickVisible = false
         } else {
-            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf(Color.GRAY)
-            gradualBoostSwitch.trackTintList = ColorStateList.valueOf(Color.DKGRAY)
-            gradualBoostSwitch.setTextColor(Color.GRAY)
+            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf(colorInactiveThumb)
+            gradualBoostSwitch.trackTintList = ColorStateList.valueOf(colorInactiveTrack)
+            gradualBoostSwitch.setTextColor(colorTextInactive)
 
             if (original.isNotEmpty()) {
                 // Land on a whole step before tightening the step size, or the slider throws.
-                boostSlider.value = boostSlider.value.roundToInt().toFloat()
+                val rounded = boostSlider.value.roundToInt().toFloat()
                     .coerceIn(boostSlider.valueFrom, boostSlider.valueTo)
+                if (rounded != boostSlider.value) {
+                    boostSlider.value = rounded
+                    // Written programmatically, so the slider's listener will not forward it.
+                    if (!syncing) applyBoost(rounded)
+                }
                 boostSlider.stepSize = original["stepSize"] as Float
                 boostSlider.thumbRadius = original["thumbRadius"] as Int
                 boostSlider.thumbHeight = original["thumbHeight"] as Int
@@ -717,10 +735,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleBootStartSwitch(isChecked: Boolean) {
-        val active = "#CCFF00".toColorInt()
-        bootStartSwitch.thumbTintList = ColorStateList.valueOf(if (isChecked) active else Color.GRAY)
-        bootStartSwitch.trackTintList = ColorStateList.valueOf(if (isChecked) "#666600".toColorInt() else Color.DKGRAY)
-        bootStartText.setTextColor(if (isChecked) Color.WHITE else Color.GRAY)
+        bootStartSwitch.thumbTintList =
+            ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
+        bootStartSwitch.trackTintList =
+            ColorStateList.valueOf(if (isChecked) colorAccentDim else colorInactiveTrack)
+        bootStartText.setTextColor(if (isChecked) colorTextActive else colorTextInactive)
     }
 
     private fun updateOutputDeviceInfoUI() {
@@ -732,14 +751,12 @@ class MainActivity : AppCompatActivity() {
     // Permissions / battery
     // ──────────────────────────────────────────────────────────────────────────
 
+    /**
+     * Only what the core features need on first launch. RECORD_AUDIO is not here: it exists
+     * solely for system-wide capture, so the capture card asks for it when that is switched on.
+     */
     private fun checkPermissions() {
         val needed = mutableListOf<String>()
-
-        // The Visualizer tap that drives Auto Loudness counts as recording.
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
-            needed += Manifest.permission.RECORD_AUDIO
-        }
 
         // From Android 13 the foreground-service notification is silently dropped without
         // this — which takes the whole ongoing-service UI with it.
@@ -749,27 +766,44 @@ class MainActivity : AppCompatActivity() {
             needed += Manifest.permission.POST_NOTIFICATIONS
         }
 
+        // The manifest already scopes this to API 31+ via minSdkVersion, but declaring it there
+        // only lets the app hold it — BLUETOOTH_CONNECT is still a dangerous permission that
+        // needs a runtime grant, or Bluetooth device name/codec detection silently degrades to
+        // "unrecognised" on every API 31+ device without ever asking the user for it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+            != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
+
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1001)
         }
     }
 
-    private fun checkBatteryOptimizations() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                MaterialAlertDialogBuilder(this, R.style.CustomDialogTheme)
-                    .setTitle(getString(R.string.battery_opt_title))
-                    .setMessage(getString(R.string.battery_opt_message))
-                    .setPositiveButton(getString(R.string.settings_label)) { _, _ ->
-                        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:$packageName")
-                        })
-                    }
-                    .setNegativeButton(getString(R.string.cancel_label), null)
-                    .show()
+    /**
+     * Asks for the battery-optimisation exemption. With [onlyOnce] it asks on the first launch
+     * and never again; turning on start-on-boot asks again, because that is the feature the
+     * optimisation actually breaks.
+     */
+    private fun maybePromptBatteryOptimization(onlyOnce: Boolean) {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+
+        val prefs = getSharedPreferences(AudioBoostService.PREFS, MODE_PRIVATE)
+        if (onlyOnce && prefs.getBoolean(KEY_BATTERY_PROMPTED, false)) return
+        prefs.edit { putBoolean(KEY_BATTERY_PROMPTED, true) }
+
+        MaterialAlertDialogBuilder(this, R.style.CustomDialogTheme)
+            .setTitle(getString(R.string.battery_opt_title))
+            .setMessage(getString(R.string.battery_opt_message))
+            .setPositiveButton(getString(R.string.settings_label)) { _, _ ->
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = "package:$packageName".toUri()
+                })
             }
-        }
+            .setNegativeButton(getString(R.string.cancel_label), null)
+            .show()
     }
 
     private fun showAppInfo() {
@@ -787,7 +821,7 @@ class MainActivity : AppCompatActivity() {
         audioService?.audioController?.let { ctrl ->
             val summary = ctrl.getDeviceSummary()
             if (summary.isNotEmpty()) {
-                builder.append("Device\t\t\t\t\t$summary\n")
+                builder.append("${getString(R.string.device_label)}\t\t\t\t\t$summary\n")
             }
         }
 
@@ -808,14 +842,14 @@ class MainActivity : AppCompatActivity() {
             "${getString(R.string.package_label)}\t\t\t\t\t\t$packageName\n\n" +
             getString(R.string.warning_text)
         )
-        note.setSpan(ForegroundColorSpan(Color.GRAY), 0, note.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        note.setSpan(ForegroundColorSpan(colorTextInactive), 0, note.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         note.setSpan(RelativeSizeSpan(0.85f), 0, note.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.append(note)
 
         val tv = TextView(this).apply {
             text = builder
-            setBackgroundColor("#202020".toColorInt())
-            setTextColor(Color.WHITE)
+            setBackgroundColor(colorDialogSurface)
+            setTextColor(colorTextActive)
             textSize = 16f
             movementMethod = LinkMovementMethod.getInstance()
             setPadding(48, 48, 48, 48)
@@ -826,7 +860,7 @@ class MainActivity : AppCompatActivity() {
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor("#CCFF00".toColorInt())
+            setBackgroundColor(colorAccent)
             addView(spacer)
             addView(tv)
         }
@@ -835,6 +869,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveBoolean(key: String, value: Boolean) {
-        getSharedPreferences("BoostXPrefs", MODE_PRIVATE).edit().putBoolean(key, value).apply()
+        getSharedPreferences(AudioBoostService.PREFS, MODE_PRIVATE).edit { putBoolean(key, value) }
     }
 }

@@ -35,9 +35,9 @@ internal object SessionScanner {
      *
      * @param usage the `AudioAttributes` usage, as named in the dump. Load-bearing: only media
      *   is ever touched, because a muting effect on a call session would silence a phone call.
-     * @param captureAllowed false only when the app has explicitly opted out of playback
-     *   capture. Muting one of those would produce silence rather than processed audio, since
-     *   there is nothing coming back to replace what was muted.
+     * @param captureAllowed false when the player's own attributes forbid capture, or the app's
+     *   policy entry does. Muting one of those would produce silence rather than processed
+     *   audio, since there is nothing coming back to replace what was muted.
      */
     data class Session(
         val sessionId: Int,
@@ -70,8 +70,22 @@ internal object SessionScanner {
      * run on.
      */
     private val PLAYBACK_CONFIG = Regex(
-        """AudioPlaybackConfiguration.*?u/pid:(\d+)/(\d+).*?state:(\w+).*?usage=(\w+).*?content=(\w+).*?sessionId:(\d+)"""
+        """AudioPlaybackConfiguration.*?u/pid:(\d+)/(\d+).*?state:(\w+).*?usage=(\w+).*?content=(\w+)(?:.*?flags=0x([0-9A-Fa-f]+))?.*?sessionId:(\d+)"""
     )
+
+    /**
+     * `AudioAttributes.FLAG_NO_MEDIA_PROJECTION` and `FLAG_NO_SYSTEM_CAPTURE` — hidden constants,
+     * values read from the platform source (`1 << 10` and `1 << 12`). A player whose capture
+     * policy forbids capture carries them in its attributes, and the dump prints those as
+     * `flags=0x…`.
+     *
+     * This is the per-player signal, and it does not depend on the policy log below, which
+     * Android 16 stopped filling in. Either flag is enough to leave the session alone:
+     * `ALLOW_CAPTURE_BY_SYSTEM` sets the first, `ALLOW_CAPTURE_BY_NONE` sets both.
+     */
+    private const val FLAG_NO_MEDIA_PROJECTION = 0x400
+    private const val FLAG_NO_SYSTEM_CAPTURE = 0x1000
+    private const val CAPTURE_FORBIDDEN_FLAGS = FLAG_NO_MEDIA_PROJECTION or FLAG_NO_SYSTEM_CAPTURE
 
     /**
      * The audio policy service logs an entry whenever a package sets a capture policy. Absence
@@ -84,9 +98,10 @@ internal object SessionScanner {
      * it changed between two devices this app is developed against, so treating a miss here as
      * "capture is allowed" would silently mute apps whose audio can never come back.
      *
-     * It is therefore an optimisation, not the safety net. The real guard is measured: see the
-     * silence watchdog in [SystemAudioService], which releases every mute when muted sessions
-     * are playing and nothing is arriving through the capture.
+     * It is therefore one signal among three, not the safety net: the player flags above are
+     * read per session on every version, and the last guard is measured — the silence watchdog
+     * in [SystemAudioService], which releases every mute when muted sessions are playing and
+     * nothing is arriving through the capture.
      */
     private val CAPTURE_POLICY = Regex("""allowPlaybackCapture=(\S+)(?:\s*,).+packageName=(\S+)""")
 
@@ -124,7 +139,9 @@ internal object SessionScanner {
             val state = match.groupValues[3]
             val usage = match.groupValues[4]
             val contentType = match.groupValues[5]
-            val sessionId = match.groupValues[6].toIntOrNull() ?: continue
+            // Optional group: an empty string when the line carries no flags.
+            val flags = match.groupValues[6].toIntOrNull(16) ?: 0
+            val sessionId = match.groupValues[7].toIntOrNull() ?: continue
 
             if (usage !in CAPTURABLE_USAGES) continue
             // Session 0 is the global mix, not an app. A mute there would silence everything,
@@ -132,13 +149,14 @@ internal object SessionScanner {
             if (sessionId == 0) continue
 
             val packageName = packageLookup(uid)
+            val playerForbids = (flags and CAPTURE_FORBIDDEN_FLAGS) != 0
             bySession[sessionId] = Session(
                 sessionId = sessionId,
                 uid = uid,
                 packageName = packageName,
                 usage = usage,
                 contentType = contentType,
-                captureAllowed = capturePolicy[packageName] ?: true,
+                captureAllowed = !playerForbids && (capturePolicy[packageName] ?: true),
                 state = state
             )
         }

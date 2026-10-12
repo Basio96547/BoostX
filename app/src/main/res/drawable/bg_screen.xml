@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- خلفية الشاشة: توهّج شعاعي خفيف أعلى الوسط فوق الأسود، بدل الأسود المسطّح -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="420dp"
+        android:centerX="0.5"
+        android:centerY="0.0"
+        android:startColor="@color/bg_glow"
+        android:endColor="@color/bg_base"/>
+</shape>

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
+import androidx.core.content.edit
 
 class QuickBoostTileService : TileService() {
 
@@ -20,20 +22,20 @@ class QuickBoostTileService : TileService() {
             // Half the ceiling is the sane default when the tile turns boost back on. Only a
             // floor is applied here — AudioController.applyBoost() does the real upper-bound
             // clamp, after first rescaling a legacy 0–100-scale value if one is still stored.
-            prefs.getFloat("last_active_boost", AudioController.MAX_BOOST_PERCENT / 2f)
+            prefs.getFloat(AudioBoostService.KEY_LAST_ACTIVE_BOOST, AudioController.MAX_BOOST_PERCENT / 2f)
                 .coerceAtLeast(1f)
         }
 
-        startForegroundService(
-            Intent(this, AudioBoostService::class.java).apply {
-                putExtra(AudioBoostService.EXTRA_BOOST, nextBoost)
-                putExtra(
-                    AudioBoostService.EXTRA_VOLUME,
-                    prefs.getFloat(AudioBoostService.KEY_VOLUME, 100f).toInt()
-                )
-            }
-        )
-        prefs.edit().putFloat(AudioBoostService.KEY_BOOST, nextBoost).apply()
+        // Written first, so a service started fresh by this click restores the new value too.
+        prefs.edit { putFloat(AudioBoostService.KEY_BOOST, nextBoost) }
+        try {
+            startForegroundService(
+                Intent(this, AudioBoostService::class.java)
+                    .putExtra(AudioBoostService.EXTRA_BOOST, nextBoost)
+            )
+        } catch (e: Exception) {
+            Log.w("BoostX/Tile", "could not start the engine from the tile", e)
+        }
 
         refreshTile()
     }
@@ -48,7 +50,7 @@ class QuickBoostTileService : TileService() {
             // Tile subtitles arrived in Android 10; on Oreo and Pie the label is all there is.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = when {
-                    boost > 0f -> getString(R.string.boost_value_format, Format.percent(boost))
+                    boost > 0f -> Format.boost(boost)
                     enhance -> getString(R.string.tile_enhance_only)
                     else -> getString(R.string.tile_off)
                 }

@@ -10,8 +10,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-    <!-- Android 14+ requires the microphone type to be held as its own permission -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <!-- AudioBoostService runs as specialUse from Android 14 — see its foregroundType() -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
 
     <!--
@@ -31,7 +31,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
-    <!-- Bluetooth codec detection (API 29+) -->
+    <!-- Bluetooth device name and codec detection (API 31+) -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
         android:minSdkVersion="31"/>
 
@@ -59,21 +59,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground service that keeps audio boost alive in background -->
+        <!--
+            Foreground service that keeps the global effect chain alive in the background.
+            mediaPlayback below Android 14, specialUse from it: Android 15 forbids starting a
+            mediaPlayback service from BOOT_COMPLETED, and this service plays nothing itself.
+        -->
         <service
             android:name=".AudioBoostService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback"/>
-
-        <!--
-            Live neural monitoring: microphone in, enhanced audio out, so it declares both
-            types. Not exported and not stickily restarted — nothing but an explicit user
-            action should ever open the microphone.
-        -->
-        <service
-            android:name=".ai.LiveEnhanceService"
-            android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback"/>
+            android:foregroundServiceType="mediaPlayback|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Holds the system-wide audio effect chain (loudness boost, tone and limiter on the output mix) while the user keeps it enabled, including from boot."/>
+        </service>
 
         <!--
             System-wide capture. Android 10+ only, which is why the class is @RequiresApi(Q);
@@ -99,13 +97,13 @@
                 android:value="true"/>
         </service>
 
+        <!-- Unexported: BOOT_COMPLETED comes from the system, which reaches it regardless. -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
-                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
 

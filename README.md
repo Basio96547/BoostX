@@ -15,17 +15,20 @@ BoostX is a minimal yet powerful sound enhancement tool that allows users to boo
 ## Features
 
 - Loudness boost using audio processing.
-- Adjustable volume and boost sliders.
+- A boost slider, plus a volume slider that mirrors the system media volume — the app never
+  changes the volume on its own.
 - Boost slider has two modes, discrete (default) and continuous (gradual) control. 
 - Real-time audio insights displaying output device details.
 - Hardware-aware headroom: the boost ceiling is derived from the SoC tier, the output route
-  (wired, USB, Bluetooth, LE Audio, speaker, earpiece) and the live thermal state, and every
-  dB of it is held by a true-peak limiter.
-- Voicing presets including Ultra, plus clarity, depth, balance and auto-loudness.
+  (wired, USB, Bluetooth, LE Audio, speaker, earpiece) and the live thermal state. The boost
+  is applied ahead of the limiter that ends the chain — a lookahead peak limiter in software,
+  and on the platform path an RMS limiter with its threshold set a crest-factor margin below
+  the ceiling.
+- Voicing presets including Ultra, plus a manual balance control. Clarity and depth follow the
+  boost level automatically instead of separate sliders.
+- Per-device profiles for Bluetooth outputs, applied by the background service the moment the
+  device connects.
 - Stands down automatically when the system Spatial Audio is doing the widening.
-- Neural speech enhancement (GTCRN, 23.7 K parameters) for live microphone monitoring and for
-  cleaning up audio and video files already on the device. The execution provider is chosen by
-  benchmarking XNNPACK, NNAPI and CPU on the phone itself rather than by assumption.
 - System-wide processing of every app's playback — YouTube, games, any player — without root.
 
 ### System-wide capture
@@ -35,8 +38,10 @@ processed version would normally play on top of the untouched original. BoostX c
 the way [RootlessJamesDSP](https://github.com/timschneeb/RootlessJamesDSP) does: it reads each
 playing app's audio session id from the audio service dump, attaches a `DynamicsProcessing`
 effect to that session to silence it at source, and plays back the processed copy in its place.
-The voicing, boost and limiter move into software for the duration, and the platform effect
-chain stands down so nothing is processed twice.
+The voicing — tone, multiband density, boost and limiter, computed by the same code the
+platform path uses — moves into software for the duration and follows every change live,
+including the output device and the thermal state. The platform effect chain stands down so
+nothing is processed twice. Stereo widening is the one stage with no software counterpart.
 
 The costs are real and the app states them in the UI rather than burying them:
 
@@ -44,12 +49,11 @@ The costs are real and the app states them in the UI rather than burying them:
   `signature|privileged|development`, and it is the `development` flag that makes `pm grant`
   able to hand it over without root. It survives reboots.
 - **Added latency.** Audio lags video; least noticeable on music, most on film.
-- **Apps that opt out of playback capture stay unprocessed** (Spotify, Chrome). They are
-  deliberately *not* muted — muting an app whose audio cannot be captured would simply make it
-  silent.
-
-The neural stage does not run on this path. GTCRN is a 16 kHz monaural speech model; on music
-or film it would collapse the stereo image and suppress anything it did not read as speech.
+- **Apps that opt out of playback capture stay unprocessed.** They are deliberately *not*
+  muted — muting an app whose audio cannot be captured would simply make it silent. The opt-out
+  is read from each player's own attributes and from the audio policy log; when neither shows
+  it, a watchdog notices a muted app playing into a silent capture and ends the session within
+  two seconds.
 
 ## Screenshots
 
@@ -69,15 +73,11 @@ For now, the latest APK can be downloaded from [Releases](https://github.com/Aum
 
 ### Tech Stack & Libraries Used
 
-- Kotlin and Jetpack Compose.
-- Android AudioManager and LoudnessEnhancer API for audio processing.
+- Kotlin with Android Views (XML layouts).
+- Android `DynamicsProcessing` (with `LoudnessEnhancer`, `Equalizer` and `BassBoost` as the
+  fallback below API 28) for the platform path, and `AudioPlaybackCapture` with a software DSP
+  chain for system-wide processing.
 - Material 3 Components for consistent theming.
-- ONNX Runtime for on-device inference, with [GTCRN](https://github.com/Xiaobin-Rong/gtcrn)
-  (MIT) as the speech-enhancement model. Attribution ships in the APK at
-  `assets/MODEL_LICENSE.txt`.
-
-The runtime's native library is arm64-v8a only and accounts for essentially all of the ~36 MB
-install size; the model itself is 535 KB.
 
 ### How to Contribute
 

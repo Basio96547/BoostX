@@ -3,7 +3,6 @@ package com.example.boostx
 import android.media.AudioDeviceInfo
 import android.os.PowerManager
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -117,53 +116,6 @@ class HardwareProfileTest {
             HardwareProfile.routeForDeviceType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER),
             HardwareProfile.routeForDeviceType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE)
         )
-    }
-
-    // ── Earbud identification ─────────────────────────────────────────────────
-
-    @Test
-    fun `Baseus EP10 Pro is recognised across the names it advertises`() {
-        val names = listOf(
-            "Baseus Bass EP10 Pro",
-            "baseus bass ep10 pro",
-            "Baseus EP10 Pro",
-            "Bass EP10",
-            "Baseus EP-10 Pro"
-        )
-        for (name in names) {
-            assertEquals(
-                "did not match \"$name\"",
-                HardwareProfile.EarbudModel.BASEUS_BASS_EP10_PRO,
-                HardwareProfile.EarbudModel.match(name)
-            )
-        }
-    }
-
-    @Test
-    fun `unrelated device names do not match any earbud model`() {
-        listOf("Galaxy Buds3 Pro", "WH-1000XM5", "USB-C DAC", "", "EP10").forEach {
-            assertNull("unexpectedly matched \"$it\"", HardwareProfile.EarbudModel.match(it))
-        }
-        assertNull(HardwareProfile.EarbudModel.match(null))
-    }
-
-    @Test
-    fun `every earbud correction has one gain per pre-EQ band`() {
-        for (model in HardwareProfile.EarbudModel.entries) {
-            assertEquals(
-                "${model.label} has the wrong band count",
-                HardwareProfile.GENERIC_10MM_CORRECTION.size,
-                model.correction.size
-            )
-        }
-    }
-
-    @Test
-    fun `the bass-model correction cuts low end and lifts the top`() {
-        val curve = HardwareProfile.EarbudModel.BASEUS_BASS_EP10_PRO.correction
-        assertTrue("sub band should be cut", curve[0] < 0f)
-        assertTrue("low-mid band should be cut", curve[1] < 0f)
-        assertTrue("air band should be lifted", curve[5] > 0f)
     }
 
     // ── Codec-aware top-band scaling ──────────────────────────────────────────
