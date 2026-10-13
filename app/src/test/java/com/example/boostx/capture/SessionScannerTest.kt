@@ -175,6 +175,61 @@ class SessionScannerTest {
         assertTrue(session.captureAllowed)
     }
 
+    /**
+     * Android 14+ prints why the platform has a player muted. A feed's silent autoplay is muted
+     * by its own app (`clientVolume`); a zeroed media volume mutes everything (`streamVolume`).
+     * Those players run in silence for reasons that say nothing about capture, so the watchdog
+     * must not judge them — that was a session-ending false alarm. Lines copied from the S25
+     * Ultra on Android 17.
+     */
+    @Test
+    fun `players the platform has muted are running but not audible`() {
+        val dump = """
+            AudioPlaybackConfiguration piid:24191 deviceIds:[3] type:OpenSL ES AudioPlayer (Buffer Queue) u/pid:10123/10181 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null sessionId:801 mutedState:none  FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=48000}
+            AudioPlaybackConfiguration piid:24192 deviceIds:[3] type:android.media.AudioTrack u/pid:10456/10182 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MOVIE flags=0x0 tags= bundle=null sessionId:802 mutedState:clientVolume  FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=48000}
+            AudioPlaybackConfiguration piid:24193 deviceIds:[3] type:android.media.AudioTrack u/pid:10789/10183 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x0 tags= bundle=null sessionId:803 mutedState:streamVolume clientVolume  FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=48000}
+        """.trimIndent()
+
+        val sessions = SessionScanner.parseSessions(dump, emptyMap(), packageLookup)
+            .associateBy { it.sessionId }
+
+        assertTrue(sessions.getValue(801).isAudible)
+        assertEquals("", sessions.getValue(801).mutedBy)
+
+        assertTrue(sessions.getValue(802).isPlaying)
+        assertFalse(sessions.getValue(802).isAudible)
+        assertEquals("clientVolume", sessions.getValue(802).mutedBy)
+
+        assertFalse(sessions.getValue(803).isAudible)
+        assertEquals("streamVolume clientVolume", sessions.getValue(803).mutedBy)
+    }
+
+    /** Older dumps have no mutedState at all; nothing is assumed muted then. */
+    @Test
+    fun `a dump without mutedState counts a started player as audible`() {
+        val sessions = SessionScanner.parseSessions(audioDump, emptyMap(), packageLookup)
+        assertTrue(sessions.all { it.isAudible })
+    }
+
+    /**
+     * Without DUMP, dumpsys prints its refusal in place of the dump. The phrase can also turn up
+     * inside a healthy dump — logged against some other app — and that must not read as ours.
+     */
+    @Test
+    fun `only a refusal on the first line is a permission denial`() {
+        assertTrue(
+            SessionScanner.isPermissionDenial(
+                "Permission Denial: can't dump audio from from pid=123, uid=10367 due to missing android.permission.DUMP permission"
+            )
+        )
+        assertFalse(
+            SessionScanner.isPermissionDenial(
+                "AudioService:\n  ...\n  10-13 02:00:01 Permission Denial: some other app\n"
+            )
+        )
+        assertFalse(SessionScanner.isPermissionDenial(audioDump))
+    }
+
     /** Absence from the policy log means the app never restricted anything — the default. */
     @Test
     fun `unlisted apps default to capturable`() {

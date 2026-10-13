@@ -729,35 +729,28 @@ class AudioController(private val context: Context) {
 
     /**
      * Stereo depth / soundstage. Binaural mode is the good one and only applies to
-     * headphones; on the speaker the transaural fallback stays gentle.
-     *
-     * When the platform spatializer is already widening this output we stand down to a
-     * fraction of our own strength — two widening stages in series smear the centre image
-     * rather than doubling the effect.
+     * headphones; on the speaker the transaural fallback stays gentle. How much depth is
+     * shared with the software widener — see [Voicing.stereoDepth].
      */
     private fun applyVirtualizer() {
         val v = virtualizer ?: return
         try {
-            // Widening is a delay-and-crossfeed trick; in gaming mode it is exactly the
-            // wrong trade, and a smeared image also hurts positional audio.
-            if (gamingModeEnabled) {
+            val depth = Voicing.stereoDepth(
+                enhanceEnabled, gamingModeEnabled, preset, toneLift, route,
+                hardware.isSpatializerActive
+            )
+            val strength = (depth * 1000).roundToInt().coerceIn(0, 1000)
+            if (strength == 0) {
                 v.enabled = false
                 return
             }
-            val space = if (enhanceEnabled) preset.space else 0f
-            val depthMix = (toneLift / 100f * 0.6f + space * 0.4f).coerceIn(0f, 1f)
-            val routeScale = if (onHeadphones) 1f else 0.4f
-            val spatialScale = if (hardware.isSpatializerActive) 0.3f else 1f
-            val strength = (depthMix * 1000 * routeScale * spatialScale)
-                .roundToInt().coerceIn(0, 1000)
-
             if (onHeadphones) {
                 try {
                     v.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_BINAURAL)
                 } catch (_: Exception) {}
             }
             if (v.strengthSupported) v.setStrength(strength.toShort())
-            v.enabled = enhanceEnabled && strength > 0 && !effectsSuppressed
+            v.enabled = !effectsSuppressed
         } catch (_: Exception) {}
     }
 

@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.example.boostx.Format
@@ -220,42 +221,57 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
             return
         }
 
-        when (SystemAudioService.status) {
-            SystemAudioService.Status.RUNNING -> {
-                val packages = SystemAudioService.activePackages
-                statusText.setTextColor(colorAccent)
-                statusText.text = if (packages.isEmpty()) {
-                    activity.getString(R.string.capture_running_none)
-                } else {
-                    activity.getString(
-                        R.string.capture_running_format,
-                        SystemAudioService.latencyMs,
-                        packages.size
-                    )
-                }
-            }
+        val status = SystemAudioService.status
+        when {
+            status == SystemAudioService.Status.RUNNING -> showRunning()
 
-            SystemAudioService.Status.NEEDS_SETUP ->
-                showStatus(R.string.capture_needs_setup, active = false)
-
-            SystemAudioService.Status.NO_PROJECTION ->
-                showStatus(R.string.capture_no_projection, active = false)
-
-            SystemAudioService.Status.FAILED ->
-                showStatus(R.string.capture_failed, active = false)
-
-            SystemAudioService.Status.CAPTURE_REFUSED ->
-                showStatus(R.string.capture_refused, active = false)
-
-            SystemAudioService.Status.CONTROL_LOST ->
-                showStatus(R.string.capture_control_lost, active = false)
-
-            SystemAudioService.Status.IDLE ->
+            status == SystemAudioService.Status.IDLE ->
                 if (setup.isComplete) {
                     showStatus(R.string.capture_setup_done, active = true)
                 } else {
                     showStatus(R.string.capture_needs_setup, active = false)
                 }
+
+            // Every way a session can end has its own explanation.
+            else -> showStatus(
+                SystemAudioService.messageFor(status) ?: R.string.capture_failed,
+                active = false
+            )
+        }
+    }
+
+    /**
+     * The running line names the apps — "processing YouTube, Spotify" says far more than a
+     * count — and, on a second line, the ones playing untouched, so an app that is not boosted
+     * has a visible reason instead of looking like a fault.
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun showRunning() {
+        val latency = SystemAudioService.latencyMs
+        val processed = SystemAudioService.activePackages.map(::labelFor)
+        val running = if (processed.isEmpty()) {
+            activity.getString(R.string.capture_running_idle, latency)
+        } else {
+            activity.getString(R.string.capture_running_apps, latency, processed.joinToString("، ") { Format.auto(it) })
+        }
+        val unprocessed = SystemAudioService.unprocessedPackages.map(::labelFor)
+        statusText.setTextColor(colorAccent)
+        statusText.text = if (unprocessed.isEmpty()) running else {
+            running + "\n" + activity.getString(
+                R.string.capture_unprocessed, unprocessed.joinToString("، ") { Format.auto(it) }
+            )
+        }
+    }
+
+    private val labels = HashMap<String, String>()
+
+    /** The app's name as the launcher shows it; the package name when it cannot be resolved. */
+    private fun labelFor(packageName: String): String = labels.getOrPut(packageName) {
+        try {
+            val pm = activity.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        } catch (_: Exception) {
+            packageName
         }
     }
 

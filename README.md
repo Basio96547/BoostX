@@ -38,10 +38,19 @@ processed version would normally play on top of the untouched original. BoostX c
 the way [RootlessJamesDSP](https://github.com/timschneeb/RootlessJamesDSP) does: it reads each
 playing app's audio session id from the audio service dump, attaches a `DynamicsProcessing`
 effect to that session to silence it at source, and plays back the processed copy in its place.
-The voicing — tone, multiband density, boost and limiter, computed by the same code the
-platform path uses — moves into software for the duration and follows every change live,
-including the output device and the thermal state. The platform effect chain stands down so
-nothing is processed twice. Stereo widening is the one stage with no software counterpart.
+The voicing — tone, multiband density, stereo depth, boost and limiter, computed by the same
+code the platform path uses — moves into software for the duration and follows every change
+live, including the output device and the thermal state. The platform effect chain stands down
+so nothing is processed twice.
+
+The processed copy plays on the low-latency output path with a buffer that starts small and
+grows only when the device actually runs dry, and the delay shown in the app is measured from
+capture and playback timestamps rather than added up from buffer sizes.
+
+A session survives the ordinary events that used to end it: a stream the audio server rebuilds
+is reopened, a dump that fails to read once is retried, and an app that cannot be processed is
+let go on its own while the rest carry on. When a session does end without being asked to, the
+app says why — on screen and in a notification.
 
 The costs are real and the app states them in the UI rather than burying them:
 
@@ -52,8 +61,12 @@ The costs are real and the app states them in the UI rather than burying them:
 - **Apps that opt out of playback capture stay unprocessed.** They are deliberately *not*
   muted — muting an app whose audio cannot be captured would simply make it silent. The opt-out
   is read from each player's own attributes and from the audio policy log; when neither shows
-  it, a watchdog notices a muted app playing into a silent capture and ends the session within
-  two seconds.
+  it, a watchdog notices a muted, audible app playing into a silent capture and lets that app
+  go within two seconds. Players the platform itself has muted — a feed's silent autoplay, a
+  media volume of zero — are not mistaken for it.
+- **Games usually stay unprocessed too.** They play on the fast path, where the platform
+  attaches no effects, so they cannot be muted; they are taken out of the capture instead of
+  being heard twice. The app lists every unprocessed app by name.
 
 ## Screenshots
 

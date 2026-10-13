@@ -16,9 +16,8 @@ import kotlin.math.sqrt
  * entirely and this takes over.
  *
  * Everything that shapes the sound comes from [Voicing], the code the platform chain uses too,
- * and the staging matches it: headroom cut → tone → multiband density → make-up gain and balance
- * → the limiter last, so nothing above it can undo the ceiling. The one platform stage with no
- * counterpart here is the stereo widener, which the UI says.
+ * and the staging matches it: headroom cut → tone → multiband density → stereo depth → make-up
+ * gain and balance → the limiter last, so nothing above it can undo the ceiling.
  *
  * Interleaved stereo float throughout, at whatever rate the capture is running — 48 kHz on both
  * target devices. Never resampled: playback is full-band music and video.
@@ -35,7 +34,8 @@ internal class PlaybackChain(
         val curve: FloatArray,
         val density: Float,
         val gainDb: Float,
-        val balance: Int
+        val balance: Int,
+        val stereoDepth: Float = 0f
     )
 
     private companion object {
@@ -64,6 +64,13 @@ internal class PlaybackChain(
     /** −100 (hard left) … 0 … 100 (hard right). */
     var balance: Int = 0
 
+    /** Stereo depth, 0 (off) to 1 — see [Voicing.stereoDepth]. */
+    var stereoDepth: Float
+        get() = widener.depth
+        set(value) {
+            widener.depth = value
+        }
+
     /**
      * One filter bank per channel. The outer bands are shelves and the inner four are bells
      * centred on the geometric mean of their edges — geometric because hearing is logarithmic in
@@ -73,6 +80,7 @@ internal class PlaybackChain(
     private val filters = Array(channels) { Array(EDGES.size) { band -> filterFor(band, 0f) } }
 
     private val compressor = MultibandCompressor(sampleRate, channels)
+    private val widener = StereoWidener(sampleRate, channels)
     private val limiter = LookaheadLimiter(sampleRate, channels, HardwareProfile.LIMITER_CEILING_DB)
 
     /** The gains as last applied; each block ramps from these to the current targets. */
@@ -90,6 +98,7 @@ internal class PlaybackChain(
         density = settings.density
         gainDb = settings.gainDb
         balance = settings.balance
+        stereoDepth = settings.stereoDepth
     }
 
     private fun filterFor(band: Int, gain: Float): Biquad = when (band) {
@@ -108,6 +117,7 @@ internal class PlaybackChain(
     fun reset() {
         filters.forEach { bank -> bank.forEach { it.reset() } }
         compressor.reset()
+        widener.reset()
         limiter.reset()
         primed = false
     }
@@ -149,6 +159,7 @@ internal class PlaybackChain(
         appliedPreGain = preGain
 
         if (compressor.active) compressor.process(buffer, frames)
+        widener.process(buffer, frames)
 
         // Make-up gain and balance, ramped per channel.
         for (channel in 0 until channels) {

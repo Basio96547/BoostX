@@ -96,6 +96,30 @@ class VoicingTest {
     }
 
     @Test
+    fun `stereo depth is off without enhancement and in gaming mode`() {
+        val preset = AudioController.Preset.MOVIE
+        assertEquals(0f, Voicing.stereoDepth(false, false, preset, 100, wired, false), 0f)
+        assertEquals(0f, Voicing.stereoDepth(true, true, preset, 100, wired, false), 0f)
+        assertTrue(Voicing.stereoDepth(true, false, preset, 100, wired, false) > 0f)
+    }
+
+    @Test
+    fun `stereo depth mixes the boost lift with the preset stage`() {
+        val preset = AudioController.Preset.MOVIE
+        val expected = (0.5f * 0.6f + preset.space * 0.4f)
+        assertEquals(expected, Voicing.stereoDepth(true, false, preset, 50, wired, false), 1e-5f)
+    }
+
+    @Test
+    fun `stereo depth is gentler on the speaker and under the system spatializer`() {
+        val preset = AudioController.Preset.MOVIE
+        val headphones = Voicing.stereoDepth(true, false, preset, 100, wired, false)
+        assertEquals(headphones * 0.4f, Voicing.stereoDepth(true, false, preset, 100, speaker, false), 1e-5f)
+        assertEquals(headphones * 0.3f, Voicing.stereoDepth(true, false, preset, 100, wired, true), 1e-5f)
+        assertTrue(Voicing.stereoDepth(true, false, preset, 100, wired, false) <= 1f)
+    }
+
+    @Test
     fun `legacy boost values are rescaled once`() {
         assertEquals(5f, AudioController.migrateBoost(50f), 0f)
         assertEquals(7.5f, AudioController.migrateBoost(7.5f), 0f)

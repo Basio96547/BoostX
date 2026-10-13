@@ -35,6 +35,20 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
         android:minSdkVersion="31"/>
 
+    <!--
+        Package visibility (Android 11+). System-wide capture learns which uid is playing from the
+        audio dump, and without this every app outside our own is invisible: the uid cannot be
+        turned into a package, so the capture-policy log never matches and the UI can only show
+        numbers. Launchable apps are the ones that play audio, and querying them needs no
+        special permission.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
+
     <application
         android:name=".BoostXApp"
         android:allowBackup="true"

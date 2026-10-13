@@ -9,15 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioPlaybackConfiguration
 import android.media.AudioRecord
-import android.media.AudioTrack
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -31,9 +27,11 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import com.example.boostx.AudioBoostService
 import com.example.boostx.AudioController
@@ -55,17 +53,18 @@ import kotlin.math.max
  *  2. **Capture the same audio.** `AudioPlaybackCapture` delivers it as PCM, excluding this
  *     app's own uid so the processed output cannot be fed back into its own input.
  *  3. **Process and play it back.** [PlaybackChain] does in software what the platform effect
- *     chain does normally; that chain is stood down for the duration.
+ *     chain does normally; that chain is stood down for the duration. [CaptureIo] owns the two
+ *     streams and keeps the copy as close behind the original as the device allows.
  *
- * The chain follows the app live: a change to boost, preset, enhancement, balance or gaming
- * mode, a new output device and a change of thermal state all reach it at the next block. It
- * used to be built once at start-up, which also meant that unplugging the headphones left the
- * headphone gain budget driving the built-in speaker.
+ * The chain follows the app live: boost, preset, enhancement, balance, gaming mode, the output
+ * device and the thermal state all reach it at the next block.
  *
- * The honest costs, which the UI states plainly: a one-time ADB grant per device
- * ([ShellSetup]), added latency — audio lags video, which is felt most on film and least on
- * music — and apps that opt out of playback capture stay unprocessed rather than being muted
- * into silence.
+ * **Staying up.** A session used to end on any one of several ordinary events, silently: one
+ * app that could not be captured, a muted autoplay preview in a feed, a media volume of zero, a
+ * stream the audio server rebuilt, a single dump that failed to read. Each of those is now
+ * handled where it happens — the one app is let go, the stream is reopened, the read is retried
+ * — and the session ends only when it truly cannot continue, with the reason on screen and in a
+ * notification.
  */
 @RequiresApi(Build.VERSION_CODES.Q)
 class SystemAudioService : Service() {
@@ -78,18 +77,20 @@ class SystemAudioService : Service() {
         FAILED,
 
         /**
-         * Sessions were muted and playing, and nothing came back through the capture — the
-         * apps forbid playback capture. Everything is unmuted and the session ends rather than
-         * leaving the user with a silent phone.
-         */
-        CAPTURE_REFUSED,
-
-        /**
          * Another app kept taking control of the muting effects — an equaliser or sound app on
          * the same sessions. Each loss lets the original through on top of the processed copy,
          * so after repeated losses the session ends rather than play everything twice.
          */
-        CONTROL_LOST
+        CONTROL_LOST,
+
+        /** The system ended the projection: its status-bar chip, or another app's recording. */
+        PROJECTION_ENDED,
+
+        /** The audio streams died and could not be reopened. */
+        AUDIO_LOST,
+
+        /** The session list stayed unreadable although the permission is still granted. */
+        SCAN_FAILED
     }
 
     companion object {
@@ -97,6 +98,7 @@ class SystemAudioService : Service() {
 
         const val CHANNEL_ID = "boostx_capture"
         const val NOTIFICATION_ID = 3
+        private const val STOPPED_NOTIFICATION_ID = 4
         const val ACTION_STOP = "com.example.boostx.CAPTURE_STOP"
 
         private const val EXTRA_RESULT_CODE = "result_code"
@@ -106,23 +108,11 @@ class SystemAudioService : Service() {
         private const val RESCAN_INTERVAL_MS = 1000L
 
         /**
-         * Buffer depth, in device bursts, for both the capture and the playback side.
+         * How long a muted, audible session may play while nothing at all comes through the
+         * capture before that session is let go.
          *
-         * Deliberately generous. This path is not a low-latency path and cannot be made into
-         * one — the audio has already been through a capture round trip before this code sees
-         * it — so trading a few more milliseconds for room to absorb a scheduling hiccup is
-         * free. Running it tight only buys dropouts.
-         */
-        private const val BUFFER_BURSTS = 8
-
-        /**
-         * How long a muted session may be playing while nothing at all comes through the
-         * capture before the session is abandoned and every mute released.
-         *
-         * This is the last guard against silencing an app that forbids playback capture. The
-         * symptom is unmistakable and device-independent: a session in `started` state, muted by
-         * us, and pure digital silence arriving. Two seconds is well past any buffering gap and
-         * well short of the user reaching for the volume key.
+         * The last guard against silencing an app that forbids playback capture. Two seconds is
+         * well past any buffering gap and well short of the user reaching for the volume key.
          */
         private const val SILENCE_LIMIT_NANOS = 2_000_000_000L
 
@@ -132,6 +122,17 @@ class SystemAudioService : Service() {
         /** More control losses than this within [CONTROL_LOSS_WINDOW_MS] ends the session. */
         private const val CONTROL_LOSS_LIMIT = 3
         private const val CONTROL_LOSS_WINDOW_MS = 10_000L
+
+        /** Unreadable scans in a row, with the permission still granted, before giving up. */
+        private const val MAX_UNREADABLE_SCANS = 5
+
+        /** Stream reopens allowed within [RECOVERY_WINDOW_MS] before the session ends. */
+        private const val MAX_RECOVERIES = 3
+        private const val RECOVERY_WINDOW_MS = 30_000L
+        private const val RECOVERY_DELAY_MS = 200L
+
+        /** How long the originals take to come back up when a session ends. */
+        private const val UNMUTE_FADE_MS = 40L
 
         private const val DEFAULT_SAMPLE_RATE = 48000
         private const val DEFAULT_FRAMES_PER_BURST = 256
@@ -150,10 +151,30 @@ class SystemAudioService : Service() {
         var activePackages: List<String> = emptyList()
             private set
 
-        /** Buffering this path adds, in milliseconds, once measured. */
+        /**
+         * Packages playing untouched during this session: their audio cannot be captured, or
+         * their sessions take no effects. Surfaced so "why is this app not boosted" has an answer.
+         */
+        @Volatile
+        var unprocessedPackages: List<String> = emptyList()
+            private set
+
+        /** Delay of the processed copy in milliseconds, measured once possible. */
         @Volatile
         var latencyMs: Int = 0
             private set
+
+        /** What to tell the user about a status, or null when there is nothing to explain. */
+        fun messageFor(status: Status): Int? = when (status) {
+            Status.NEEDS_SETUP -> R.string.capture_needs_setup
+            Status.NO_PROJECTION -> R.string.capture_no_projection
+            Status.FAILED -> R.string.capture_failed
+            Status.CONTROL_LOST -> R.string.capture_control_lost
+            Status.PROJECTION_ENDED -> R.string.capture_projection_ended
+            Status.AUDIO_LOST -> R.string.capture_audio_lost
+            Status.SCAN_FAILED -> R.string.capture_scan_failed
+            Status.IDLE, Status.RUNNING -> null
+        }
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, SystemAudioService::class.java)
@@ -172,6 +193,10 @@ class SystemAudioService : Service() {
     @Volatile
     private var keepRunning = false
 
+    /** Set when the user ends the session, so its end is not reported as a failure. */
+    @Volatile
+    private var stopRequested = false
+
     /**
      * `System.nanoTime()` of the last captured block that carried any signal; 0 until the first.
      * Written by the audio thread, read by the scanner thread.
@@ -180,13 +205,9 @@ class SystemAudioService : Service() {
     private var lastAudibleNanos = 0L
 
     /**
-     * When the scanner first saw a muted session playing, in `nanoTime`; 0 while none is.
-     * Scanner thread only.
-     *
-     * The watchdog measures silence from here and from [lastAudibleNanos], whichever is later.
-     * It used to count every silent block since the last audible one — including the whole time
-     * playback was paused — so resuming a track that opens on a fraction of a second of digital
-     * silence tripped it instantly.
+     * When the scanner first saw a muted, audible session playing, in `nanoTime`; 0 while none
+     * is. Scanner thread only. Silence only counts from here — what came through while
+     * everything was paused says nothing about the app that just started.
      */
     private var mutedPlayingSinceNanos = 0L
 
@@ -195,6 +216,21 @@ class SystemAudioService : Service() {
 
     /** Times of recent control losses. Scanner thread only. */
     private val controlLosses = ArrayDeque<Long>()
+
+    /** Who the watchdog has caught playing into a silent capture. Scanner thread only. */
+    private val refusals = CaptureRefusals()
+
+    /** Scanner thread only. */
+    private val scanCache = SessionScanner.Cache()
+    private var unreadableScans = 0
+
+    /**
+     * Apps whose sessions take no effects, taken out of the capture so they are not heard
+     * twice. Written by the scanner, read by the audio thread when it rebuilds the capture.
+     */
+    private val uncapturableUids: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    private val uncapturableNames = ConcurrentHashMap<Int, String>()
+    private val recaptureRequested = AtomicBoolean(false)
 
     /** Newest voicing for the audio thread to pick up at its next block. */
     private val pendingSettings = AtomicReference<PlaybackChain.Settings?>(null)
@@ -206,29 +242,24 @@ class SystemAudioService : Service() {
     private val handler = Handler(Looper.getMainLooper())
 
     /**
-     * Wakes the scanner the instant playback changes anywhere on the device.
-     *
-     * Polling alone left a window up to [RESCAN_INTERVAL_MS] wide between an app starting a new
-     * audio session and that session being muted — and during it the user hears the original
-     * *and* the processed copy at once. It is not an edge case: sessions churn constantly, a
-     * new one is minted on every track change, and a full second of doubled audio at every
-     * track boundary is the single most audible thing this feature could do wrong.
+     * Wakes the scanner the instant playback changes anywhere on the device, rather than up to
+     * [RESCAN_INTERVAL_MS] later — during which a new session plays unmuted alongside its copy.
      */
     private val scanSignal = Semaphore(0)
 
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
             // The callback cannot tell us the session id — that is not public API — but it can
-            // tell us *when* to go and look, which turns a one-second window into the time it
-            // takes to read a dump.
+            // tell us *when* to go and look.
             scanSignal.release()
         }
     }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            Log.i(TAG, "projection revoked by the system")
-            shutdown()
+            Log.i(TAG, "projection ended by the system")
+            if (!stopRequested) endSession(Status.PROJECTION_ENDED)
+            if (worker == null) stopWithoutNotification()
         }
     }
 
@@ -294,13 +325,22 @@ class SystemAudioService : Service() {
         }
         activeProjection.registerCallback(projectionCallback, handler)
 
+        // A fresh session forgets everything the last one learned about apps.
         keepRunning = true
+        stopRequested = false
         isRunning = true
         status = Status.RUNNING
         lastAudibleNanos = 0L
         mutedPlayingSinceNanos = 0L
         lostSessions.clear()
         controlLosses.clear()
+        refusals.reset()
+        uncapturableUids.clear()
+        uncapturableNames.clear()
+        recaptureRequested.set(false)
+        unreadableScans = 0
+        notificationManager().cancel(STOPPED_NOTIFICATION_ID)
+
         setPlaybackChainSuspended(true)
         startFollowingSettings()
         worker = Thread({ runLoop(activeProjection) }, "BoostX-SystemAudio").apply { start() }
@@ -310,11 +350,21 @@ class SystemAudioService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Ends the session for [reason], unless it is already ending for another one. */
+    private fun endSession(reason: Status) {
+        if (status == Status.RUNNING) status = reason
+        keepRunning = false
+        scanSignal.release()
+    }
+
+    private fun hasRecordPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
     private fun runLoop(projection: MediaProjection) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
 
-        var record: AudioRecord? = null
-        var track: AudioTrack? = null
+        var io: CaptureIo? = null
         var scanner: Thread? = null
         val muter = SessionMuter(Process.myUid()).apply {
             // Arrives on the main thread; the scanner thread does the work.
@@ -325,30 +375,22 @@ class SystemAudioService : Service() {
         }
         val sampleRate = nativeSampleRate()
         val framesPerBurst = nativeFramesPerBurst()
+        val recoveries = ArrayDeque<Long>()
 
         try {
+            // Playback capture is still a recording as far as the platform is concerned. Checked
+            // at the point of use: the permission can be revoked while the service is running.
+            if (!hasRecordPermission()) throw SecurityException("RECORD_AUDIO is required")
+
             val chain = PlaybackChain(sampleRate, CHANNELS)
             // The voicing published at start-up, in place before the first block.
             pendingSettings.getAndSet(null)?.let { chain.update(it) }
 
-            record = openCapture(projection, sampleRate, framesPerBurst)
-            track = openTrack(sampleRate, framesPerBurst)
+            io = CaptureIo(projection, sampleRate, framesPerBurst, chain.latencyFrames, emptySet())
+            latencyMs = io.latencyMs
 
-            record.startRecording()
-            track.play()
-
-            // Everything this path buffers: the capture side, the playback side and the
-            // limiter's lookahead. The system's own mixing and the output link come on top.
-            latencyMs = ((record.bufferSizeInFrames + track.bufferSizeInFrames +
-                chain.latencyFrames) * 1000L / sampleRate).toInt()
-
-            // Session discovery runs on its own thread, and that is not a nicety.
-            //
-            // A scan spawns two `dumpsys` processes and parses well over a hundred kilobytes of
-            // text. Doing that between two record/write calls — which is where it started out —
-            // stalls the audio loop for far longer than one buffer period, once a second, and
-            // it is plainly audible as a stutter on the beat of the rescan interval. The audio
-            // thread now does nothing but read, process and write.
+            // Session discovery runs on its own thread: a scan spawns `dumpsys` and parses
+            // a large text dump, far longer than one audio buffer period.
             scanner = Thread({ scanLoop(muter) }, "BoostX-SessionScan").apply { start() }
             audioManager().registerAudioPlaybackCallback(playbackCallback, handler)
 
@@ -358,17 +400,20 @@ class SystemAudioService : Service() {
                 // Anything the user changed since the last block lands here, at a boundary.
                 pendingSettings.getAndSet(null)?.let { chain.update(it) }
 
-                val read = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-                if (read <= 0) {
-                    if (read == AudioRecord.ERROR_DEAD_OBJECT ||
-                        read == AudioRecord.ERROR_INVALID_OPERATION
-                    ) break
-                    continue
+                if (recaptureRequested.getAndSet(false) && hasRecordPermission()) {
+                    io!!.reopenRecord(uncapturableUids.toSet())
                 }
 
-                // Measured before processing: the chain's own limiter and gain would turn a
-                // silent block into a slightly less silent one and hide exactly the condition
-                // the watchdog is looking for.
+                val read = io!!.read(buffer)
+                if (read == AudioRecord.ERROR_DEAD_OBJECT || read == AudioRecord.ERROR_INVALID_OPERATION) {
+                    io = recover(io, projection, sampleRate, framesPerBurst, chain, recoveries)
+                    if (io == null) break
+                    continue
+                }
+                if (read <= 0) continue
+
+                // Measured before processing: the chain's own gain would turn a silent block into
+                // a slightly less silent one and hide what the watchdog is looking for.
                 var peak = 0f
                 for (i in 0 until read) {
                     val magnitude = abs(buffer[i])
@@ -377,45 +422,98 @@ class SystemAudioService : Service() {
                 if (peak >= SILENCE_FLOOR) lastAudibleNanos = System.nanoTime()
 
                 chain.process(buffer, read / CHANNELS)
-                track.write(buffer, 0, read, AudioTrack.WRITE_BLOCKING)
+                if (!io.write(buffer, read)) {
+                    io = recover(io, projection, sampleRate, framesPerBurst, chain, recoveries)
+                    if (io == null) break
+                    continue
+                }
+                io.maintain()
+                latencyMs = io.latencyMs
             }
         } catch (e: Throwable) {
             Log.e(TAG, "capture loop failed", e)
-            status = Status.FAILED
+            endSession(Status.FAILED)
         } finally {
             keepRunning = false
             runCatching { audioManager().unregisterAudioPlaybackCallback(playbackCallback) }
             // Wake the scanner out of its wait so shutdown does not sit through an interval.
             scanSignal.release()
             // Give an in-flight scan a moment to finish — but do not depend on it: close()
-            // below turns anything the scanner does after this point into a no-op, so a scan
-            // stuck in a slow dump cannot attach a mute after the mutes have been released.
+            // below turns anything the scanner does after this point into a no-op.
             scanner?.join(2000)
-            // Unmute before anything else: every other cleanup failure leaves the user with a
-            // working phone, but a session left muted leaves them with a silent one.
-            muter.close()
+            // The copy goes first, so it cannot overlap the originals coming back...
+            io?.silence()
+            // ...then the originals, faded up rather than switched on mid-waveform. Before any
+            // other cleanup: every other failure leaves a working phone, a session left muted
+            // leaves a silent one.
+            muter.close(UNMUTE_FADE_MS)
             activePackages = emptyList()
-            runCatching { record?.stop() }
-            record?.release()
-            runCatching { track?.stop() }
-            track?.release()
+            unprocessedPackages = emptyList()
+            io?.release()
             isRunning = false
             latencyMs = 0
+            if (stopRequested) {
+                Log.i(TAG, "session ended by the user")
+            } else {
+                val reason = status
+                if (reason != Status.RUNNING) notifyStopped(reason)
+                Log.i(TAG, "session ended: $reason")
+            }
             stopSelf()
         }
     }
 
     /**
-     * Rescans on its own thread until the session ends.
-     *
-     * Waits on [scanSignal] with a timeout rather than sleeping, so a playback change, a lost
-     * mute or a shutdown all wake it at once instead of after a full interval.
+     * Rebuilds both streams after one died — the audio server restarting, a stream invalidated
+     * underneath us. Returns null, with the session ended, once that keeps happening.
+     */
+    private fun recover(
+        dead: CaptureIo,
+        projection: MediaProjection,
+        sampleRate: Int,
+        framesPerBurst: Int,
+        chain: PlaybackChain,
+        recoveries: ArrayDeque<Long>
+    ): CaptureIo? {
+        dead.release()
+        // Wait before deciding anything. A projection the system just ended kills the capture
+        // stream first and reports onStop a moment later; reopening blindly would misreport
+        // that as lost audio, or fail against a projection that is already gone.
+        try {
+            Thread.sleep(RECOVERY_DELAY_MS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        if (!keepRunning) return null
+
+        val now = SystemClock.elapsedRealtime()
+        recoveries.addLast(now)
+        while (recoveries.isNotEmpty() && now - recoveries.first() > RECOVERY_WINDOW_MS) {
+            recoveries.removeFirst()
+        }
+        if (recoveries.size > MAX_RECOVERIES || !hasRecordPermission()) {
+            Log.w(TAG, "audio streams keep dying — giving up")
+            endSession(Status.AUDIO_LOST)
+            return null
+        }
+        Log.w(TAG, "an audio stream died — reopening (${recoveries.size}/$MAX_RECOVERIES)")
+        return try {
+            CaptureIo(projection, sampleRate, framesPerBurst, chain.latencyFrames, uncapturableUids.toSet())
+        } catch (e: Exception) {
+            Log.e(TAG, "could not reopen the audio streams", e)
+            endSession(Status.AUDIO_LOST)
+            null
+        }
+    }
+
+    /**
+     * Rescans on its own thread until the session ends. Waits on [scanSignal] with a timeout
+     * rather than sleeping, so a playback change, a lost mute or a shutdown all wake it at once.
      */
     private fun scanLoop(muter: SessionMuter) {
         while (keepRunning) {
             // Drained before the scan, not after: a change that lands *while* syncMutes is
-            // reading leaves a permit behind, so the next wait returns immediately instead of
-            // sleeping through a session that has already started.
+            // reading leaves a permit behind, so the next wait returns immediately.
             scanSignal.drainPermits()
             syncMutes(muter)
             scanSignal.tryAcquire(RESCAN_INTERVAL_MS, TimeUnit.MILLISECONDS)
@@ -424,41 +522,103 @@ class SystemAudioService : Service() {
 
     /** Re-reads the session list and brings the mutes in line with it. */
     private fun syncMutes(muter: SessionMuter) {
-        val scan = SessionScanner.scan(this)
+        val scan = SessionScanner.scan(this, scanCache)
         // Shutdown may have begun while the dump was being read.
         if (!keepRunning) return
+
         if (!scan.readable) {
-            status = Status.NEEDS_SETUP
-            keepRunning = false
+            // A revoked permission is final; anything else may be one bad read.
+            if (!ShellSetup.state(this).hasDump) {
+                Log.w(TAG, "DUMP is no longer granted")
+                endSession(Status.NEEDS_SETUP)
+            } else if (++unreadableScans >= MAX_UNREADABLE_SCANS) {
+                Log.w(TAG, "the session list stayed unreadable for $unreadableScans scans")
+                endSession(Status.SCAN_FAILED)
+            }
             return
         }
+        unreadableScans = 0
 
         if (!retakeLostSessions(muter)) return
 
-        muter.sync(scan.sessions)
+        val candidates = scan.sessions.filter {
+            it.uid !in uncapturableUids && !refusals.isRefused(it)
+        }
+        muter.sync(candidates)
+        excludeUnmutableApps(muter, scan.sessions)
+
         val muted = muter.mutedSessions
-        activePackages = scan.sessions
+        activePackages = candidates
             .filter { it.captureAllowed && it.sessionId in muted }
             .map { it.packageName }
             .distinct()
+        unprocessedPackages = (refusals.refusedPackages + uncapturableNames.values).distinct()
 
-        // The silence watchdog. If something we muted is genuinely playing and the capture is
-        // handing back nothing at all, the app forbids playback capture and we have taken its
-        // audio away with no way to give it back. Let go of everything and stop.
-        val mutedAndPlaying = scan.sessions.any { it.isPlaying && it.sessionId in muted }
-        if (!mutedAndPlaying) {
+        watchSilence(muter, candidates, muted)
+    }
+
+    /**
+     * Takes apps whose playing sessions refuse every muting effect out of the capture.
+     *
+     * Games are the common case: they play on the fast path, which takes no effects, so their
+     * original cannot be silenced — and while they stay in the capture, their processed copy
+     * plays on top of it. Out of the capture they play once, untouched, like any app that
+     * opted out.
+     */
+    private fun excludeUnmutableApps(muter: SessionMuter, sessions: List<SessionScanner.Session>) {
+        val unmutable = muter.unmutableSessions
+        if (unmutable.isEmpty()) return
+        val ownUid = Process.myUid()
+        val newcomers = sessions.filter {
+            it.sessionId in unmutable && it.isPlaying && it.captureAllowed &&
+                it.uid != ownUid && it.uid !in uncapturableUids
+        }
+        if (newcomers.isEmpty()) return
+        for (session in newcomers) {
+            uncapturableUids += session.uid
+            uncapturableNames[session.uid] = session.packageName
+            Log.w(TAG, "${session.packageName} plays on a path that takes no effects — leaving it out of the capture")
+        }
+        // Its other sessions may already be held silent; once the app is out of the capture
+        // nothing would replace them.
+        muter.releaseSessions(sessions.filter { it.uid in uncapturableUids }.map { it.sessionId })
+        recaptureRequested.set(true)
+    }
+
+    /**
+     * The silence watchdog. A muted, audible session playing while the capture hands back pure
+     * digital silence means that app forbids playback capture: its audio was taken away with
+     * nothing to replace it. Only those sessions are let go — see [CaptureRefusals] — and the
+     * session carries on for every other app.
+     *
+     * "Audible" matters: a player muted by its own app or by the volume (a feed's silent
+     * autoplay, a zeroed media volume) produces silence for reasons that say nothing about
+     * capture, and used to end the whole session.
+     */
+    private fun watchSilence(
+        muter: SessionMuter,
+        candidates: List<SessionScanner.Session>,
+        muted: Set<Int>
+    ) {
+        val playing = candidates.filter { it.isAudible && it.sessionId in muted }
+        if (playing.isEmpty()) {
             mutedPlayingSinceNanos = 0L
             return
         }
         val now = System.nanoTime()
         if (mutedPlayingSinceNanos == 0L) mutedPlayingSinceNanos = now
         val silentSince = max(lastAudibleNanos, mutedPlayingSinceNanos)
-        if (now - silentSince >= SILENCE_LIMIT_NANOS) {
-            Log.w(TAG, "muted sessions are playing but the capture is silent — releasing")
-            muter.close()
-            status = Status.CAPTURE_REFUSED
-            keepRunning = false
-        }
+        if (now - silentSince < SILENCE_LIMIT_NANOS) return
+
+        Log.w(
+            TAG,
+            "muted sessions play into a silent capture — releasing " +
+                playing.joinToString { "${it.sessionId} (${it.packageName})" }
+        )
+        val refusedApps = refusals.record(playing)
+        if (refusedApps.isNotEmpty()) Log.w(TAG, "leaving $refusedApps unprocessed for this session")
+        muter.releaseSessions(playing.map { it.sessionId })
+        mutedPlayingSinceNanos = 0L
     }
 
     /**
@@ -476,9 +636,7 @@ class SystemAudioService : Service() {
             }
             if (controlLosses.size > CONTROL_LOSS_LIMIT) {
                 Log.w(TAG, "another app keeps taking over the muting effects — stopping")
-                muter.close()
-                status = Status.CONTROL_LOST
-                keepRunning = false
+                endSession(Status.CONTROL_LOST)
                 return false
             }
             muter.reattach(sessionId)
@@ -524,6 +682,7 @@ class SystemAudioService : Service() {
         val gaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
         val boost = AudioController.migrateBoost(prefs.getFloat(AudioBoostService.KEY_BOOST, 0f))
             .coerceIn(0f, AudioController.MAX_BOOST_PERCENT)
+        val toneLift = Voicing.toneLiftFor(boost)
 
         val hardware = hardware()
         val device = hardware.activeOutputDevice()
@@ -542,90 +701,23 @@ class SystemAudioService : Service() {
         )
 
         return PlaybackChain.Settings(
-            curve = Voicing.eqCurve(enhance, preset, Voicing.toneLiftFor(boost), route, codec),
+            curve = Voicing.eqCurve(enhance, preset, toneLift, route, codec),
             density = Voicing.density(enhance, gaming, preset),
             gainDb = boost / AudioController.MAX_BOOST_PERCENT * ceiling,
-            balance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0)
-        )
-    }
-
-    // ── Audio I/O ─────────────────────────────────────────────────────────────
-
-    private fun openCapture(
-        projection: MediaProjection,
-        sampleRate: Int,
-        framesPerBurst: Int
-    ): AudioRecord {
-        // Playback capture is still a recording as far as the platform is concerned. Checked
-        // here at the point of use rather than at start-up: the permission can be revoked
-        // while the service is running, and this is also what lets lint verify the guard.
-        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
-            != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            throw SecurityException("RECORD_AUDIO is required to capture playback")
-        }
-
-        val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            // Without this the service captures its own output and re-processes it forever —
-            // an echo that builds on itself until it is the only thing audible.
-            .excludeUid(Process.myUid())
-            .build()
-
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-            .build()
-
-        val minBytes = AudioRecord.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_FLOAT
-        )
-
-        return AudioRecord.Builder()
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(
-                max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * BUFFER_BURSTS)
+            balance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0),
+            stereoDepth = Voicing.stereoDepth(
+                enhance, gaming, preset, toneLift, route, hardware.isSpatializerActive
             )
-            .setAudioPlaybackCaptureConfig(config)
-            .build()
-    }
-
-    private fun openTrack(sampleRate: Int, framesPerBurst: Int): AudioTrack {
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-            .build()
-
-        val minBytes = AudioTrack.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT
         )
-
-        // No PERFORMANCE_MODE_LOW_LATENCY here. That mode pins the track to the smallest buffer
-        // the device will grant, which is the wrong trade on this path: the audio has already
-        // been through a capture round trip, so a couple more milliseconds change nothing a
-        // listener can hear, while the extra room is the difference between riding out a
-        // scheduling hiccup and dropping a buffer.
-        return AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(
-                max(minBytes, framesPerBurst * CHANNELS * Float.SIZE_BYTES * BUFFER_BURSTS)
-            )
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
     }
+
+    // ── Plumbing ──────────────────────────────────────────────────────────────
 
     private fun audioManager(): AudioManager =
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private fun notificationManager(): NotificationManager =
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     /** Matching the device's own rate avoids a resample on both the way in and the way out. */
     private fun nativeSampleRate(): Int =
@@ -635,8 +727,6 @@ class SystemAudioService : Service() {
     private fun nativeFramesPerBurst(): Int =
         audioManager().getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
             ?.toIntOrNull() ?: DEFAULT_FRAMES_PER_BURST
-
-    // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     private fun setPlaybackChainSuspended(suspended: Boolean) {
         if (!AudioBoostService.isActive) return
@@ -662,11 +752,11 @@ class SystemAudioService : Service() {
     }
 
     /**
-     * Asks a running session to end. The worker releases every mute and stops the service
-     * itself — joining it here would park the main thread behind a scan that may be stuck in a
-     * dump, for up to the worker's own two-second wait on it.
+     * The user ending the session. The worker releases every mute and stops the service itself
+     * — joining it here would park the main thread behind a scan that may be stuck in a dump.
      */
     private fun shutdown() {
+        stopRequested = true
         keepRunning = false
         scanSignal.release()
         if (worker == null) stopWithoutNotification()
@@ -687,6 +777,31 @@ class SystemAudioService : Service() {
         // Only now, with every mute released, does the platform chain come back.
         setPlaybackChainSuspended(false)
         super.onDestroy()
+    }
+
+    /**
+     * Tells the user the session ended without them asking, and why. Without this the only sign
+     * was the sound changing — "it stops by itself" with no way to tell which of a dozen reasons.
+     */
+    private fun notifyStopped(reason: Status) {
+        val message = messageFor(reason) ?: return
+        val open = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val text = getString(message)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.capture_stopped_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSmallIcon(R.drawable.ic_boost)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        runCatching { notificationManager().notify(STOPPED_NOTIFICATION_ID, notification) }
     }
 
     private fun startForegroundCompat() {
@@ -733,7 +848,6 @@ class SystemAudioService : Service() {
             description = getString(R.string.capture_channel_desc)
             setShowBadge(false)
         }
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .createNotificationChannel(channel)
+        notificationManager().createNotificationChannel(channel)
     }
 }

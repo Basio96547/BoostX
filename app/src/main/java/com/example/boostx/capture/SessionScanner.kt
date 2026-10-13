@@ -1,6 +1,7 @@
 package com.example.boostx.capture
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -47,13 +48,49 @@ internal object SessionScanner {
         val contentType: String,
         val captureAllowed: Boolean,
         /** `idle`, `paused`, `started` or `stopped`, as the dump spells it. */
-        val state: String
+        val state: String,
+        /**
+         * Why the platform has this player muted, as the dump spells it (`clientVolume`,
+         * `streamVolume`, `volumeShaper` …), or empty when it is not muted. Android 14+.
+         */
+        val mutedBy: String = ""
     ) {
-        /** True only while the session is actually producing audio right now. */
+        /** True only while the session is running, whether or not anything can be heard. */
         val isPlaying: Boolean get() = state == STATE_STARTED
+
+        /**
+         * Running *and* expected to be heard. A player muted by its own app — the silent
+         * autoplay previews in a YouTube or Instagram feed — or by a media volume of zero is
+         * running, but its silence says nothing about whether capture is allowed. The silence
+         * watchdog only ever judges sessions this is true for.
+         */
+        val isAudible: Boolean get() = isPlaying && mutedBy.isEmpty()
     }
 
     const val STATE_STARTED = "started"
+
+    /** Everything after `mutedState:` up to the format block or the end of the line. */
+    private val MUTED_STATE = Regex("""mutedState:\s*(.*?)\s*(?:FormatInfo|$)""")
+
+    /** How often the capture-policy log is re-read even when no new app has appeared. */
+    private const val POLICY_REFRESH_MS = 30_000L
+
+    /**
+     * What the scanner remembers between scans, owned by the one thread that scans.
+     *
+     * The policy dump costs twice what the session dump does — 52 ms against 23 on the S25 Ultra
+     * — and on Android 16 and later its capture section is empty anyway. Re-reading it every
+     * second made every scan, and so every new session's time to mute, three times slower than
+     * it needs to be. It is now read when an app shows up that it has not been checked against,
+     * and otherwise every [POLICY_REFRESH_MS].
+     */
+    class Cache {
+        internal var policy: Map<String, Boolean> = emptyMap()
+        internal val checkedPackages = HashSet<String>()
+        // Zero, not Long.MIN_VALUE: `now - MIN_VALUE` overflows to a negative interval.
+        internal var policyReadAt = 0L
+        internal val packagesByUid = HashMap<Int, String>()
+    }
 
     /**
      * Usages `AudioPlaybackCapture` is allowed to capture, and therefore the only ones that may
@@ -100,24 +137,33 @@ internal object SessionScanner {
      *
      * It is therefore one signal among three, not the safety net: the player flags above are
      * read per session on every version, and the last guard is measured — the silence watchdog
-     * in [SystemAudioService], which releases every mute when muted sessions are playing and
-     * nothing is arriving through the capture.
+     * in [SystemAudioService], which lets go of a muted session that plays into a silent
+     * capture.
      */
     private val CAPTURE_POLICY = Regex("""allowPlaybackCapture=(\S+)(?:\s*,).+packageName=(\S+)""")
 
     data class Scan(
         val sessions: List<Session>,
-        /** True when the dumps could be read at all — false means DUMP is not granted. */
+        /** True when the session dump could be read at all. */
         val readable: Boolean
     )
 
-    fun scan(context: Context): Scan {
-        val audioDump = readDump(SERVICE_AUDIO)
-        val policyDump = readDump(SERVICE_AUDIO_POLICY)
-        if (audioDump == null) return Scan(emptyList(), readable = false)
+    fun scan(context: Context, cache: Cache): Scan {
+        val audioDump = readDump(SERVICE_AUDIO) ?: return Scan(emptyList(), readable = false)
+        val lookup: (Int) -> String = { uid ->
+            cache.packagesByUid.getOrPut(uid) { packageNameFor(context, uid) }
+        }
 
-        val policy = policyDump?.let { parseCapturePolicy(it) } ?: emptyMap()
-        val sessions = parseSessions(audioDump, policy) { uid -> packageNameFor(context, uid) }
+        var sessions = parseSessions(audioDump, cache.policy, lookup)
+        val now = SystemClock.elapsedRealtime()
+        val unchecked = sessions.any { it.packageName !in cache.checkedPackages }
+        if (unchecked || now - cache.policyReadAt >= POLICY_REFRESH_MS) {
+            readDump(SERVICE_AUDIO_POLICY)?.let { cache.policy = parseCapturePolicy(it) }
+            cache.policyReadAt = now
+            sessions.forEach { cache.checkedPackages += it.packageName }
+            // Parsing is cheap next to reading; redo it against the fresh policy.
+            sessions = parseSessions(audioDump, cache.policy, lookup)
+        }
         return Scan(sessions, readable = true)
     }
 
@@ -148,6 +194,13 @@ internal object SessionScanner {
             // including this app's own processed output.
             if (sessionId == 0) continue
 
+            // mutedState sits after the session id; read the rest of this line only.
+            val lineEnd = dump.indexOf('\n', match.range.last + 1).let { if (it < 0) dump.length else it }
+            val mutedBy = MUTED_STATE.find(dump.substring(match.range.last + 1, lineEnd))
+                ?.groupValues?.get(1)?.trim()
+                ?.takeUnless { it.isEmpty() || it == "none" }
+                ?: ""
+
             val packageName = packageLookup(uid)
             val playerForbids = (flags and CAPTURE_FORBIDDEN_FLAGS) != 0
             bySession[sessionId] = Session(
@@ -157,7 +210,8 @@ internal object SessionScanner {
                 usage = usage,
                 contentType = contentType,
                 captureAllowed = !playerForbids && (capturePolicy[packageName] ?: true),
-                state = state
+                state = state,
+                mutedBy = mutedBy
             )
         }
 
@@ -182,12 +236,21 @@ internal object SessionScanner {
             .start()
         val text = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
         process.waitFor()
-        // Without DUMP the call is refused and the output is a permission error, not a dump.
-        text.takeIf { it.isNotBlank() && !it.contains("Permission Denial", ignoreCase = true) }
+        text.takeIf { it.isNotBlank() && !isPermissionDenial(it) }
     } catch (e: Exception) {
         Log.w(TAG, "could not read the '$service' dump", e)
         null
     }
+
+    /**
+     * Without DUMP, dumpsys prints a one-line refusal *instead of* the dump. Only the opening
+     * line is checked: a real dump carries event logs from every app on the device, and the
+     * phrase turning up anywhere in one of those must not read as our own refusal — that would
+     * end a perfectly healthy session.
+     */
+    internal fun isPermissionDenial(output: String): Boolean =
+        output.trimStart().lineSequence().firstOrNull()
+            ?.contains("Permission Denial", ignoreCase = true) == true
 
     private fun packageNameFor(context: Context, uid: Int): String = try {
         context.packageManager.getPackagesForUid(uid)?.firstOrNull() ?: uid.toString()

@@ -28,6 +28,15 @@ object Voicing {
     /** Low bass on a micro-speaker only buys distortion, so the sub band is scaled back this far. */
     private const val SPEAKER_SUB_SCALE = 0.35f
 
+    /** Widening off headphones stays gentle: two speakers centimetres apart cannot image much. */
+    private const val SPEAKER_DEPTH_SCALE = 0.4f
+
+    /**
+     * When the platform spatializer is already widening this output, stand down to a fraction:
+     * two widening stages in series smear the centre image rather than doubling the effect.
+     */
+    private const val SPATIALIZER_DEPTH_SCALE = 0.3f
+
     /**
      * Clarity + depth lift, 0–100, derived from the boost. Not a separate control: a harder boost
      * automatically earns more presence, air, sub and stage.
@@ -37,6 +46,33 @@ object Voicing {
 
     fun isSpeakerRoute(route: HardwareProfile.Route): Boolean =
         route == HardwareProfile.Route.SPEAKER || route == HardwareProfile.Route.EARPIECE
+
+    fun isHeadphoneRoute(route: HardwareProfile.Route): Boolean =
+        route == HardwareProfile.Route.WIRED ||
+            route == HardwareProfile.Route.USB ||
+            route == HardwareProfile.Route.BLUETOOTH ||
+            route == HardwareProfile.Route.BLUETOOTH_LE
+
+    /**
+     * Stereo depth, 0 (none) to 1 — the platform Virtualizer's strength over 1000, and the
+     * software widener's amount. Mixes the boost-driven lift with the preset's own stage, then
+     * scales for the output and for a platform spatializer already at work. Off in gaming mode:
+     * widening is a crossfeed trick, and it smears the positional cues a game depends on.
+     */
+    fun stereoDepth(
+        enhance: Boolean,
+        gamingMode: Boolean,
+        preset: AudioController.Preset,
+        toneLift: Int,
+        route: HardwareProfile.Route,
+        spatializerActive: Boolean
+    ): Float {
+        if (!enhance || gamingMode) return 0f
+        val mix = (toneLift / 100f * 0.6f + preset.space * 0.4f).coerceIn(0f, 1f)
+        val routeScale = if (isHeadphoneRoute(route)) 1f else SPEAKER_DEPTH_SCALE
+        val spatialScale = if (spatializerActive) SPATIALIZER_DEPTH_SCALE else 1f
+        return mix * routeScale * spatialScale
+    }
 
     /**
      * Final tone curve in dB, one entry per [EQ_CUTOFFS] band, built in two layers:
