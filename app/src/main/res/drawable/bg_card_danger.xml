@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- بطاقة خطأ — تُستخدم عندما يفشل الاتصال بمحرك الصوت -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#24121A"
+        android:endColor="#180A10"
+        android:type="linear"/>
+    <stroke
+        android:width="1dp"
+        android:color="#4A2430"/>
+    <corners android:radius="20dp"/>
+</shape>
