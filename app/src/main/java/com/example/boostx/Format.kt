@@ -8,7 +8,8 @@ import kotlin.math.roundToInt
 /**
  * Every number this app shows, formatted the same way.
  *
- * Two things have to hold on an Arabic interface full of untranslatable technical text:
+ * Two things have to hold, above all on the Arabic interface, which is full of untranslatable
+ * technical text:
  *
  *  - **One numbering system.** Half the screen is "48 kHz", "dB", "Snapdragon 888" — strings
  *    that always carry Western digits. Letting the locale render *some* numbers in
@@ -22,7 +23,8 @@ import kotlin.math.roundToInt
  */
 object Format {
 
-    private val bidi: BidiFormatter = BidiFormatter.getInstance()
+    // Not cached: the app language can change while the process lives.
+    private val bidi: BidiFormatter get() = BidiFormatter.getInstance()
 
     /** Isolates a left-to-right run so the surrounding Arabic cannot reorder it. */
     fun ltr(value: String): String =

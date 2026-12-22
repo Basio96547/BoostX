@@ -471,7 +471,7 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, AudioBoostService::class.java)
         // Starting an already-running service changes nothing in it — the engine keeps its
         // state and the system volume is left alone.
-        startForegroundService(intent)
+        ContextCompat.startForegroundService(this, intent)
         isBound = bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
     }
 

@@ -9,7 +9,7 @@
         <item name="android:navigationBarColor">@color/bg_base</item>
         <!-- أيقونات الشريطين فاتحة دائماً فوق الخلفية الداكنة. -->
         <item name="android:windowLightStatusBar">false</item>
-        <!-- API 27+؛ على 26 تتجاهلها المنصة، وشريط التنقل هناك فاتح الأيقونات أصلاً. -->
+        <!-- API 27+؛ على 24–26 تتجاهلها المنصة، وشريط التنقل هناك فاتح الأيقونات أصلاً. -->
         <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
         <item name="android:windowBackground">@drawable/bg_screen</item>
         <item name="android:fontFamily">sans-serif</item>

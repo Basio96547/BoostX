@@ -1,182 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- التطبيق عربي فقط: هذا الملف هو المصدر الوحيد للنصوص، ولا توجد لغات أخرى. -->
+    <!-- Default (English). Translations: values-ar, values-nl. -->
 
-    <!-- اسم تجاري — لا يُترجم -->
     <string name="app_name" translatable="false">BoostX</string>
 
-    <string name="output_device_unknown">جهاز الإخراج: غير معروف</string>
-    <string name="volume_label">مستوى الصوت</string>
-    <string name="volume_slider_desc">شريط مستوى الصوت</string>
-    <string name="boost_label">التعزيز</string>
-    <string name="gradual_label">تدريجي</string>
-    <string name="boost_slider_desc">شريط مستوى التعزيز</string>
-    <string name="start_on_boot_label">التشغيل عند الإقلاع</string>
-    <string name="boost_ceiling_hint">سقف التعزيز يُحسب من مخرج الصوت الحالي.</string>
-    <!-- %1$s = التعزيز كنسبة من هامش هذا المخرج، %2$s = ما يعادله بالديسيبل -->
+    <string name="output_device_unknown">Output device: unknown</string>
+    <string name="volume_label">Volume</string>
+    <string name="volume_slider_desc">Volume level slider</string>
+    <string name="boost_label">Boost</string>
+    <string name="gradual_label">Gradual</string>
+    <string name="boost_slider_desc">Boost level slider</string>
+    <string name="start_on_boot_label">Start on boot</string>
+    <string name="boost_ceiling_hint">The boost ceiling is calculated from the current audio output.</string>
+
+    <!-- %1$s = boost as a share of this output's headroom, %2$s = the same in dB -->
     <string name="boost_gain_format">%1$s · %2$s</string>
-    <!-- %1$s = السقف بالديسيبل، %2$s = سبب هذا الرقم -->
-    <string name="boost_ceiling_dynamic">حتى %1$s على هذا المخرج — %2$s</string>
 
-    <!-- تحسين الصوت -->
-    <string name="enhance_label">تحسين الصوت</string>
-    <string name="enhance_hint">الوضوح والعمق يتبعان مستوى التعزيز تلقائياً — كلما ارتفع التعزيز، بزغت التفاصيل وزاد الباس واتساع الاستيريو، ضمن حدود الذروة.</string>
-    <string name="enhance_hint_dolby">دولبي أتموس مُفعَّل ويعيد ضبط النغمة بعد BoostX. أوقفه من الإعدادات ‏› الأصوات ‏› جودة الصوت والمؤثرات للحصول على نتيجة نظيفة.</string>
-    <string name="enhance_hint_legacy">هذا الجهاز أقدم من محرك النطاقات المتعددة — الوضوح والعمق التلقائيان يعملان على المعادل الكلاسيكي بمنحنى أخشن.</string>
+    <!-- %1$s = ceiling in dB, %2$s = why it is that number -->
+    <string name="boost_ceiling_dynamic">Up to %1$s on this output — %2$s</string>
 
-    <!-- التوازن -->
-    <string name="balance_label">التوازن</string>
-    <string name="balance_slider_desc">شريط التوازن بين اليمين واليسار</string>
-    <string name="balance_center">الوسط</string>
-    <string name="balance_left_format">يسار %s</string>
-    <string name="balance_right_format">يمين %s</string>
+    <!-- Sound enhancement -->
+    <string name="enhance_label">Sound enhancement</string>
+    <string name="enhance_hint">Clarity and depth follow the boost level automatically: the harder the boost, the more detail, bass and stereo width come out, within the peak limits.</string>
+    <string name="enhance_hint_dolby">Dolby Atmos is active and re-tunes the sound after BoostX. Turn it off in Settings › Sounds › Sound quality and effects for a clean result.</string>
+    <string name="enhance_hint_legacy">This device predates the multiband engine — automatic clarity and depth run on the classic equalizer, with a coarser curve.</string>
 
-    <!-- ═══ المعالجة الشاملة: كل التطبيقات بما فيها يوتيوب ═══
-         تعمل بكتم جلسة كل تطبيق عند المصدر ثم تشغيل النسخة المعالجة. هذا هو المسار
-         الوحيد بلا روت، وكلفته تأخير مسموع وإعداد ADB لمرة واحدة. -->
-    <string name="capture_title">المعالجة الشاملة</string>
-    <string name="capture_hint">تعالج صوت كل التطبيقات — يوتيوب، الألعاب، أي مشغّل. تكتم صوت التطبيق عند مصدره ثم تشغّل نسخة معالجة مكانه، فلا تسمع الصوتين معاً.</string>
-    <string name="capture_label">تفعيل المعالجة الشاملة</string>
-    <string name="capture_warning">يضيف تأخيراً: الصوت يتأخّر قليلاً عن الصورة. للموسيقى غير ملحوظ، وللفيديو قد يزعجك، ويُضبط تلقائياً على أقل ما يحتمله جهازك. المعادل والضغط والتوسيع والتعزيز والمحدّد تنتقل إلى المعالجة البرمجية وتتبع تعديلاتك فوراً، وتتوقف مؤثرات النظام تلقائياً.</string>
-    <string name="capture_notification">المعالجة الشاملة تعمل</string>
+    <!-- Balance -->
+    <string name="balance_label">Balance</string>
+    <string name="balance_slider_desc">Left-right balance slider</string>
+    <string name="balance_center">Center</string>
+    <string name="balance_left_format">Left %s</string>
+    <string name="balance_right_format">Right %s</string>
 
-    <!-- الإعداد لمرة واحدة -->
-    <string name="capture_setup_title">إعداد مطلوب لمرة واحدة</string>
-    <string name="capture_setup_hint">أندرويد لا يمنح هذه الصلاحيات للتطبيقات مباشرة. شغّل الأوامر التالية عبر ADB من الحاسوب، أو عبر Shizuku من الجهاز نفسه. تبقى فعّالة بعد إعادة التشغيل.</string>
-    <string name="capture_copy_commands">نسخ الأوامر</string>
-    <string name="capture_copied">تم نسخ الأوامر</string>
-    <string name="capture_setup_done">الإعداد مكتمل ✓</string>
+    <!-- System-wide processing -->
+    <string name="capture_title">System-wide processing</string>
+    <string name="capture_hint">Processes the sound of every app — YouTube, games, any player. It mutes each app at the source and plays a processed copy in its place, so you never hear both.</string>
+    <string name="capture_label">Enable system-wide processing</string>
+    <string name="capture_warning">Adds delay: the sound runs slightly behind the picture. Hardly noticeable with music, it may bother you with video; it is automatically set to the lowest your device can sustain. Equalizer, compression, widening, boost and limiter move into software and follow your changes immediately, and the system effects stop automatically.</string>
+    <string name="capture_notification">System-wide processing is running</string>
 
-    <string name="capture_needs_setup">الإعداد غير مكتمل — شغّل الأوامر أدناه أولاً.</string>
-    <string name="capture_needs_record_permission">يلزم إذن التسجيل لالتقاط صوت التطبيقات — لا يُفتح الميكروفون.</string>
-    <string name="capture_no_projection">تعذّر الحصول على إذن التقاط الصوت.</string>
-    <string name="capture_failed">تعذّر فتح مسار الالتقاط.</string>
-    <!-- %1$d = تأخير النسخة المعالجة بالمللي ثانية، %2$s = أسماء التطبيقات المعالَجة -->
-    <string name="capture_running_apps">يعمل · تأخير ~%1$d ملّي · يعالج: %2$s</string>
-    <!-- %1$d = تأخير النسخة المعالجة بالمللي ثانية -->
-    <string name="capture_running_idle">يعمل · تأخير ~%1$d ملّي · لا يوجد تطبيق يشغّل صوتاً الآن</string>
-    <!-- %s = أسماء التطبيقات التي تعمل دون معالجة -->
-    <string name="capture_unprocessed">بلا معالجة: %s</string>
-    <string name="capture_blocked_note">التطبيقات التي تحجب التقاط صوتها، والألعاب التي تستخدم مسار الصوت السريع، تبقى بلا معالجة ولا تُكتم — فلا تصمت ولا يتكرر صوتها. وإن لم يُكتشف الحجب مسبقاً، يُفكّ كتم ذلك التطبيق وحده خلال ثانيتين وتستمر المعالجة لغيره.</string>
-    <string name="capture_control_lost">تطبيق آخر يتحكّم بمؤثرات الصوت نفسها (معادل أو تطبيق صوت) — أُوقفت المعالجة الشاملة كي لا تسمع الصوت مرتين.</string>
-    <string name="capture_projection_ended">أوقف النظام إذن الالتقاط — من شريط الحالة، أو لأن تطبيقاً آخر بدأ تسجيل الشاشة أو البث.</string>
-    <string name="capture_audio_lost">انقطع مسار الصوت ولم تنجح إعادة فتحه — شغّل المعالجة الشاملة من جديد.</string>
-    <string name="capture_scan_failed">تعذّرت قراءة جلسات الصوت عدة مرات متتالية — أُوقفت المعالجة كي لا يبقى تطبيق مكتوماً.</string>
-    <string name="capture_stopped_title">توقفت المعالجة الشاملة</string>
+    <!-- One-time setup -->
+    <string name="capture_setup_title">One-time setup required</string>
+    <string name="capture_setup_hint">Android does not grant these permissions to apps directly. Run the following commands over ADB from a computer, or through Shizuku on the device itself. They stay in effect after a restart.</string>
+    <string name="capture_copy_commands">Copy commands</string>
+    <string name="capture_copied">Commands copied</string>
+    <string name="capture_setup_done">Setup complete ✓</string>
+    <string name="capture_needs_setup">Setup is incomplete — run the commands below first.</string>
+    <string name="capture_needs_record_permission">The recording permission is needed to capture app audio — the microphone is not opened.</string>
+    <string name="capture_no_projection">Could not get permission to capture audio.</string>
+    <string name="capture_failed">Could not open the capture path.</string>
 
-    <string name="capture_channel_name">المعالجة الشاملة</string>
-    <string name="capture_channel_desc">تُبقي معالجة صوت كل التطبيقات فعّالة</string>
+    <!-- %1$s = delay of the processed copy in ms, %2$s = names of the processed apps -->
+    <string name="capture_running_apps">Running · delay ~%1$s ms · processing: %2$s</string>
 
-    <!-- تعزيز المكالمات -->
-    <string name="call_boost_label">تعزيز المكالمات</string>
-    <string name="call_boost_hint">يرفع صوت المكالمة إلى الحد الأقصى تلقائياً عند بدئها (شبكية أو عبر الإنترنت). لا يستطيع BoostX تعديل نغمة صوت المكالمة على كل الأجهزة — هذا يتحكم في مستوى الصوت فقط.</string>
+    <!-- %1$s = delay of the processed copy in ms -->
+    <string name="capture_running_idle">Running · delay ~%1$s ms · no app is playing sound right now</string>
 
-    <!-- وضع الألعاب -->
-    <string name="gaming_mode_label">وضع الألعاب</string>
-    <string name="gaming_mode_hint">يقصّر سلسلة المعالجة إلى المعادل والتعزيز وحماية الذروة. الضغط متعدد النطاقات يليّن الضربات الحادة، والتوسيع الاستيريو يشوّش تحديد الاتجاه — وفي اللعب الدقة أهم من الاتساع.</string>
-    <string name="gaming_mode_active">وضع الألعاب فعّال — الضغط والتوسيع متوقفان لضربات أوضح واتجاه أدق.</string>
+    <!-- %s = names of apps playing unprocessed -->
+    <string name="capture_unprocessed">Unprocessed: %s</string>
 
-    <!-- المقارنة الفورية -->
-    <string name="compare_button_label">اضغط للمقارنة</string>
-    <string name="compare_active_label">ارفع للاستعادة</string>
+    <!-- Placed between app names in the two lines above -->
+    <string name="list_separator">", "</string>
+    <string name="capture_blocked_note">Apps that block capture of their audio, and games that use the fast audio path, stay unprocessed and are not muted — so they neither go silent nor play twice. If blocking is not detected in advance, only that app is unmuted within two seconds and processing continues for the others.</string>
+    <string name="capture_control_lost">Another app is controlling the same audio effects (an equalizer or audio app) — system-wide processing was stopped so you do not hear the sound twice.</string>
+    <string name="capture_projection_ended">The system stopped the capture permission — from the status bar, or because another app started screen recording or casting.</string>
+    <string name="capture_audio_lost">The audio path was lost and could not be reopened — turn system-wide processing on again.</string>
+    <string name="capture_scan_failed">Reading the audio sessions failed several times in a row — processing was stopped so no app stays muted.</string>
+    <string name="capture_stopped_title">System-wide processing stopped</string>
+    <string name="capture_channel_name">System-wide processing</string>
+    <string name="capture_channel_desc">Keeps audio processing for all apps active</string>
 
-    <!-- شريط فشل المؤثرات -->
-    <string name="effects_failed_title">مؤثرات الصوت غير متاحة</string>
-    <string name="effects_failed_message">تعذّر على BoostX الاتصال بمحرك الصوت في النظام. قد يحدث هذا بعد الإقلاع مباشرة — أعد المحاولة.</string>
-    <string name="retry_button">إعادة المحاولة</string>
+    <!-- Call boost -->
+    <string name="call_boost_label">Boost calls</string>
+    <string name="call_boost_hint">Raises call volume to maximum automatically when a call starts (cellular or internet). BoostX cannot change the tone of call audio on every device — this only controls volume.</string>
 
-    <string name="preset_balanced">متوازن</string>
-    <string name="preset_vocal">صوتي</string>
-    <string name="preset_bass">باس</string>
-    <string name="preset_movie">أفلام</string>
-    <string name="preset_night">ليلي</string>
-    <string name="preset_ultra">ألترا</string>
+    <!-- Gaming mode -->
+    <string name="gaming_mode_label">Gaming mode</string>
+    <string name="gaming_mode_hint">Shortens the processing chain to equalizer, boost and peak protection. Multiband compression softens sharp hits and stereo widening blurs direction — in games, precision matters more than width.</string>
+    <string name="gaming_mode_active">Gaming mode is on — compression and widening are off for sharper hits and more precise direction.</string>
 
-    <string name="app_info_title">معلومات التطبيق</string>
-    <!-- رمز أيقونة المعلومات في شريط العنوان -->
+    <!-- Hold to compare -->
+    <string name="compare_button_label">Hold to compare</string>
+    <string name="compare_active_label">Release to restore</string>
+
+    <!-- Effects failure banner -->
+    <string name="effects_failed_title">Audio effects unavailable</string>
+    <string name="effects_failed_message">BoostX could not attach to the system audio engine. This can happen right after boot — try again.</string>
+    <string name="retry_button">Retry</string>
+
+    <string name="preset_balanced">Balanced</string>
+    <string name="preset_vocal">Vocal</string>
+    <string name="preset_bass">Bass</string>
+    <string name="preset_movie">Movie</string>
+    <string name="preset_night">Night</string>
+    <string name="preset_ultra">Ultra</string>
+
+    <string name="app_info_title">App info</string>
+    <string name="version_label">Version:</string>
+    <string name="device_label">Device:</string>
+    <string name="api_level_label">API level:</string>
+    <string name="developer_label">Developer:</string>
+    <string name="source_label">Source:</string>
+    <string name="session_id_label">Session ID:</string>
+    <string name="package_label">Package:</string>
+    <string name="warning_text">Warning: excessive boost may distort audio or harm speakers.</string>
+
+    <string name="no_device_detected">No active output device detected</string>
+    <string name="device_name_label">Device name:</string>
+    <string name="device_type_label">Device type:</string>
+    <string name="device_id_label">Device ID:</string>
+    <string name="channels_label">Channels:</string>
+    <string name="encodings_label">Encodings:</string>
+    <string name="sample_rates_label">Sample rates:</string>
+    <string name="codec_label">Codec:</string>
+    <string name="link_label">Link:</string>
+    <string name="headroom_label">Headroom:</string>
+    <string name="latency_label">Latency:</string>
+    <string name="format_unknown">Unknown format</string>
+
+    <string name="device_bluetooth">Bluetooth</string>
+    <string name="device_ble_audio">LE Audio</string>
+    <string name="device_hearing_aid">Hearing aid</string>
+    <string name="device_wired_headphones">Wired headphones</string>
+    <string name="device_usb_audio">USB audio</string>
+    <string name="device_hdmi">HDMI output</string>
+    <string name="device_line_out">Line out</string>
+    <string name="device_speaker">Device speaker</string>
+    <string name="device_earpiece">Earpiece</string>
+    <string name="device_unknown">Unknown device</string>
+
+    <string name="codec_standard_note">This link is on a standard codec (AAC or SBC), so BoostX has scaled its top-octave lift back to avoid amplifying compression artefacts. Enable LDAC in Developer options to restore the full range.</string>
+
+    <!-- %1$s = local output burst in ms -->
+    <string name="latency_local_format">%1$s (local output, excludes the Bluetooth link)</string>
+
+    <!-- Headroom — how much gain this output can take, and what decides it -->
+    <string name="headroom_format">%1$s · %2$s</string>
+    <string name="headroom_limited">peak-limited</string>
+    <string name="headroom_thermal">reduced, device is hot</string>
+    <string name="headroom_unlimited_path">no limiter, capped</string>
+
+    <!-- Service notifications -->
+    <string name="service_channel_name">BoostX audio service</string>
+    <string name="service_channel_desc">Keeps the audio boost active while the screen is off</string>
+    <string name="service_boost_active">Boost %s — active</string>
+    <string name="service_boost_and_enhance">Boost %1$s · %2$s — active</string>
+    <string name="service_enhance_only">Enhancement on · %s</string>
+    <string name="service_boost_off">Boost off — tap to configure</string>
+    <string name="service_stop">Stop</string>
+    <string name="service_running">● Running in background</string>
+    <string name="service_stopped">○ Service not running</string>
+
+    <!-- Quick Settings tile -->
+    <string name="tile_off">Off</string>
+    <string name="tile_enhance_only">Enhance</string>
+
+    <!-- Hardware facts -->
+    <string name="dolby_active">Dolby Atmos ✓</string>
+    <string name="spatializer_active">Spatial audio ✓</string>
+    <string name="engine_label">Engine: %s</string>
+    <string name="hardware_title">Hardware</string>
+    <string name="hardware_thermal_warning">Device is warm — the boost ceiling was reduced to protect the amplifier.</string>
+    <string name="hardware_spatializer_note">System spatial audio is on; BoostX has stepped its own widening back to avoid smearing the centre image.</string>
+    <string name="hardware_multipoint_note">More than one Bluetooth output is connected. Processing follows whichever output is actually playing.</string>
+
+    <!-- Device profiles -->
+    <string name="profile_loaded">%s — profile loaded</string>
+    <string name="profile_none">%s — no saved profile</string>
+    <string name="profile_saved">Profile saved for %s</string>
+    <string name="save_profile">Save profile</string>
+
+    <!-- Battery optimisation -->
+    <string name="battery_opt_title">Battery optimization</string>
+    <string name="battery_opt_message">Disable battery optimization so BoostX stays active when the screen is off.</string>
+    <string name="settings_label">Settings</string>
+    <string name="cancel_label">Cancel</string>
+
+    <!-- Technical names and symbols, the same in every language -->
     <string name="info_icon" translatable="false">ⓘ</string>
-    <string name="version_label">الإصدار:</string>
-    <string name="device_label">الجهاز:</string>
-    <string name="api_level_label">مستوى الواجهة:</string>
-    <string name="developer_label">المطوّر:</string>
-    <string name="source_label">المصدر:</string>
-    <string name="session_id_label">معرّف الجلسة:</string>
-    <string name="package_label">الحزمة:</string>
-    <string name="warning_text">تحذير: التعزيز المفرط قد يشوّه الصوت أو يضر بالسماعات.</string>
-
-    <string name="no_device_detected">لم يتم رصد جهاز إخراج نشط</string>
-    <string name="device_name_label">اسم الجهاز:</string>
-    <string name="device_type_label">نوع الجهاز:</string>
-    <string name="channels_label">القنوات:</string>
-    <string name="codec_label">الكوديك:</string>
-    <string name="link_label">الوصلة:</string>
-    <string name="headroom_label">الهامش:</string>
-    <string name="latency_label">التأخير:</string>
-
-    <string name="device_bluetooth">بلوتوث</string>
-    <string name="device_ble_audio">صوت LE</string>
-    <string name="device_hearing_aid">سماعة طبية</string>
-    <string name="device_wired_headphones">سماعات سلكية</string>
-    <string name="device_usb_audio">صوت USB</string>
-    <string name="device_hdmi">مخرج HDMI</string>
-    <string name="device_line_out">مخرج خطي</string>
-    <string name="device_speaker">سماعة الجهاز</string>
-    <string name="device_earpiece">سماعة الأذن</string>
-    <string name="device_unknown">جهاز غير معروف</string>
-
-    <!-- أكواد الصوت — تُستنتج من قدرة الوصلة التي يبلّغ عنها النظام.
-         لا يكشف أندرويد للتطبيقات العادية الكوديك المتفاوَض عليه، لذا نميّز LDAC
-         بمعدل عيناته العالي، ونجمع AAC وSBC معاً لأنهما غير قابلين للتمييز هنا. -->
     <string name="codec_ldac_hires" translatable="false">LDAC · Hi-Res 96 kHz</string>
     <string name="codec_ldac" translatable="false">LDAC</string>
     <string name="codec_a2dp_standard" translatable="false">AAC / SBC</string>
     <string name="codec_aptx_adaptive" translatable="false">Snapdragon Sound · aptX Adaptive</string>
     <string name="codec_le_lc3" translatable="false">LE Audio · LC3</string>
     <string name="codec_hires_pcm" translatable="false">PCM Float · Hi-Res</string>
-    <string name="codec_standard_note">الوصلة تعمل بكوديك قياسي (AAC أو SBC) — خفّض BoostX رفع الهواء لتجنّب تضخيم تشويش الضغط في القمم العالية. فعّل LDAC من إعدادات المطوّر لاستعادة المدى الكامل.</string>
-
-    <!-- %1$s = زمن دفعة الخرج المحلية بالمللي ثانية -->
-    <string name="latency_local_format">%1$s (الخرج المحلي، لا يشمل وصلة البلوتوث)</string>
-
-    <!-- الهامش المتاح — كم يتحمّل هذا المخرج من كسب، وما الذي يحدّده -->
-    <string name="headroom_format">%1$s · %2$s</string>
-    <string name="headroom_limited">محدود الذروة</string>
-    <string name="headroom_thermal">مُخفَّض، الجهاز ساخن</string>
-    <string name="headroom_unlimited_path">بلا محدِّد، مقيَّد</string>
-
-    <!-- إشعارات الخدمة -->
-    <string name="service_channel_name">خدمة صوت BoostX</string>
-    <string name="service_channel_desc">تُبقي تعزيز الصوت فعّالاً أثناء إطفاء الشاشة</string>
-    <string name="service_boost_active">التعزيز %s — نشط</string>
-    <string name="service_boost_and_enhance">التعزيز %1$s · %2$s — نشط</string>
-    <string name="service_enhance_only">التحسين مفعّل · %s</string>
-    <string name="service_boost_off">التعزيز متوقف — اضغط للإعداد</string>
-    <string name="service_stop">إيقاف</string>
-    <string name="service_running">● يعمل في الخلفية</string>
-    <string name="service_stopped">○ الخدمة متوقفة</string>
-
-    <!-- مربع الإعدادات السريعة -->
-    <string name="tile_off">متوقف</string>
-    <string name="tile_enhance_only">تحسين</string>
-
-    <!-- معلومات العتاد -->
-    <string name="dolby_active">دولبي أتموس ✓</string>
-    <string name="spatializer_active">الصوت المكاني ✓</string>
-    <string name="engine_label">المحرك: %s</string>
-
-    <string name="hardware_title">العتاد</string>
-    <string name="hardware_thermal_warning">الجهاز دافئ — تم خفض سقف التعزيز لحماية مضخّم الصوت.</string>
-    <string name="hardware_spatializer_note">الصوت المكاني للنظام مفعّل، وقد خفّض BoostX توسيعه الخاص لتفادي تشويش مركز الصورة الصوتية.</string>
-    <string name="hardware_multipoint_note">أكثر من سماعة بلوتوث متصلة (اتصال مزدوج). المعالجة تتبع المخرج الذي يشغّل الصوت فعلياً.</string>
-
-    <!-- ملفات الأجهزة -->
-    <string name="profile_loaded">%s — تم تحميل الملف الشخصي</string>
-    <string name="profile_none">%s — لا يوجد ملف محفوظ</string>
-    <string name="profile_saved">تم حفظ الملف الشخصي لـ %s</string>
-    <string name="save_profile">حفظ الملف</string>
-
-    <!-- تحسين البطارية -->
-    <string name="battery_opt_title">تحسين البطارية</string>
-    <string name="battery_opt_message">عطّل تحسين البطارية ليبقى BoostX نشطاً عند إطفاء الشاشة.</string>
-    <string name="settings_label">الإعدادات</string>
-    <string name="cancel_label">إلغاء</string>
 </resources>

@@ -247,18 +247,20 @@ internal class CapturePanel(private val activity: AppCompatActivity) {
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun showRunning() {
-        val latency = SystemAudioService.latencyMs
+        // As a string, so it keeps the Western digits of every other number on screen.
+        val latency = SystemAudioService.latencyMs.toString()
+        val separator = activity.getString(R.string.list_separator)
         val processed = SystemAudioService.activePackages.map(::labelFor)
         val running = if (processed.isEmpty()) {
             activity.getString(R.string.capture_running_idle, latency)
         } else {
-            activity.getString(R.string.capture_running_apps, latency, processed.joinToString("، ") { Format.auto(it) })
+            activity.getString(R.string.capture_running_apps, latency, processed.joinToString(separator) { Format.auto(it) })
         }
         val unprocessed = SystemAudioService.unprocessedPackages.map(::labelFor)
         statusText.setTextColor(colorAccent)
         statusText.text = if (unprocessed.isEmpty()) running else {
             running + "\n" + activity.getString(
-                R.string.capture_unprocessed, unprocessed.joinToString("، ") { Format.auto(it) }
+                R.string.capture_unprocessed, unprocessed.joinToString(separator) { Format.auto(it) }
             )
         }
     }

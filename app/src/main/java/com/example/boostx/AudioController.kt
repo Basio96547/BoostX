@@ -3,6 +3,7 @@ package com.example.boostx
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
@@ -37,6 +38,19 @@ class AudioController(private val context: Context) {
 
         private const val CHANNELS = 2
         private val MBC_BANDS = Voicing.MBC_CUTOFFS.size
+
+        private val ENCODING_NAMES = mapOf(
+            AudioFormat.ENCODING_PCM_16BIT to "PCM 16-bit",
+            AudioFormat.ENCODING_PCM_8BIT to "PCM 8-bit",
+            AudioFormat.ENCODING_PCM_FLOAT to "PCM Float",
+            AudioFormat.ENCODING_AC3 to "Dolby AC3",
+            AudioFormat.ENCODING_E_AC3 to "Dolby Digital+",
+            AudioFormat.ENCODING_DTS to "DTS",
+            AudioFormat.ENCODING_DTS_HD to "DTS-HD",
+            AudioFormat.ENCODING_AAC_ELD to "AAC ELD",
+            AudioFormat.ENCODING_AAC_HE_V1 to "AAC HE v1",
+            AudioFormat.ENCODING_AAC_HE_V2 to "AAC HE v2"
+        )
 
         /** Extra excursion margin on the built-in speaker: hold peaks further from the rails. */
         private const val SPEAKER_LIMITER_CEILING_DB = -2f
@@ -841,9 +855,15 @@ class AudioController(private val context: Context) {
         val rows = mutableListOf<Pair<String, String>>()
         rows += context.getString(R.string.device_name_label) to
             ltr("${dev.productName ?: "—"}$samsungHint")
-        rows += context.getString(R.string.device_type_label) to getDeviceType(dev.type)
+        rows += context.getString(R.string.device_type_label) to
+            "${getDeviceType(dev.type)} ${ltr("(${dev.type})")}"
+        rows += context.getString(R.string.device_id_label) to ltr(dev.id.toString())
         rows += context.getString(R.string.channels_label) to
             ltr(dev.channelCounts.joinToString().ifEmpty { "—" })
+        rows += context.getString(R.string.encodings_label) to
+            getEncodingNames(dev.encodings).ifEmpty { "—" }
+        rows += context.getString(R.string.sample_rates_label) to
+            ltr(dev.sampleRates.joinToString().let { if (it.isEmpty()) "—" else "$it Hz" })
         if (codecHint.isNotEmpty()) {
             rows += context.getString(R.string.codec_label) to ltr(codecHint)
         }
@@ -860,6 +880,10 @@ class AudioController(private val context: Context) {
         // face, so the glyphs are proportional however the font is declared and any attempt
         // to align columns by counting characters just produces a ragged edge.
         return rows.joinToString("\n") { (label, value) -> "$label $value" }
+    }
+
+    private fun getEncodingNames(formats: IntArray): String = formats.joinToString {
+        ENCODING_NAMES[it]?.let(::ltr) ?: context.getString(R.string.format_unknown)
     }
 
     /** Why the ceiling is the number it is — limiter present, thermally cut, or uncapped path. */
@@ -895,7 +919,7 @@ class AudioController(private val context: Context) {
         // Headroom deliberately omitted — the device table below already has its own row
         // for it, and repeating it in the banner just made the card say it twice.
         // Auto-detect each part's own direction — the list mixes Latin chip names with
-        // Arabic labels, and isolating every one keeps them in the order written.
+        // labels that are Arabic in the Arabic translation, and isolating every one keeps them in the order written.
         return parts.joinToString(" · ") { Format.auto(it) }
     }
 

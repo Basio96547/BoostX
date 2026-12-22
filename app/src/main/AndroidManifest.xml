@@ -50,7 +50,6 @@
     </queries>
 
     <application
-        android:name=".BoostXApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -111,13 +110,17 @@
                 android:value="true"/>
         </service>
 
-        <!-- Unexported: BOOT_COMPLETED comes from the system, which reaches it regardless. -->
+        <!--
+            Unexported: the system reaches it regardless, for BOOT_COMPLETED and for the
+            QUICKBOOT_POWERON some vendors send after a fast boot, while other apps cannot.
+        -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
 

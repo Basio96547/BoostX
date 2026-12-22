@@ -5,6 +5,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 
 class QuickBoostTileService : TileService() {
@@ -29,7 +30,8 @@ class QuickBoostTileService : TileService() {
         // Written first, so a service started fresh by this click restores the new value too.
         prefs.edit { putFloat(AudioBoostService.KEY_BOOST, nextBoost) }
         try {
-            startForegroundService(
+            ContextCompat.startForegroundService(
+                this,
                 Intent(this, AudioBoostService::class.java)
                     .putExtra(AudioBoostService.EXTRA_BOOST, nextBoost)
             )
@@ -47,7 +49,7 @@ class QuickBoostTileService : TileService() {
         qsTile?.apply {
             state = if (boost > 0f || enhance) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             label = getString(R.string.app_name)
-            // Tile subtitles arrived in Android 10; on Oreo and Pie the label is all there is.
+            // Tile subtitles arrived in Android 10; before it the label is all there is.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = when {
                     boost > 0f -> Format.boost(boost)

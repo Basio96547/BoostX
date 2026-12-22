@@ -411,6 +411,8 @@ class AudioBoostService : Service() {
     }
 
     private fun createNotificationChannel() {
+        // Channels arrived in Android 8; before it notifications need none.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.service_channel_name),

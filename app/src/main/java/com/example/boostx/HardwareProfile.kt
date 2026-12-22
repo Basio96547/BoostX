@@ -69,8 +69,8 @@ class HardwareProfile(private val context: Context) {
          * Flagship-class boards. Keyed on the platform code name because [Build.SOC_MODEL]
          * only exists from API 31 and OEMs are inconsistent about what they put in it.
          *
-         * Snapdragon only. This build targets two devices — Galaxy S21 (`lahaina`) and
-         * Galaxy S25 Ultra (`sun`) — and `abiFilters` is arm64-v8a alone on that assumption.
+         * Snapdragon only. Tuned on two devices — Galaxy S21 (`lahaina`) and
+         * Galaxy S25 Ultra (`sun`).
          * Non-Qualcomm boards used to be listed here too; they only ever fed a display label,
          * and keeping them implied a breadth of support the rest of the code does not have.
          * Anything unrecognised still falls through to
