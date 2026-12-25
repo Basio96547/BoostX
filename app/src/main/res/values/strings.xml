@@ -1,36 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">BoostX</string>
-    <string name="output_device_unknown">Output Device: Unknown</string>
-    <string name="volume_label">Volume: </string>
+    <!-- Default (English). Translations: values-ar, values-nl. -->
+
+    <string name="app_name" translatable="false">BoostX</string>
+
+    <string name="output_device_unknown">Output device: unknown</string>
+    <string name="volume_label">Volume</string>
     <string name="volume_slider_desc">Volume level slider</string>
-    <string name="boost_label">Boost: </string>
+    <string name="boost_label">Boost</string>
     <string name="gradual_label">Gradual</string>
     <string name="boost_slider_desc">Boost level slider</string>
-    <string name="start_on_boot_label">Start on Boot</string>
+    <string name="start_on_boot_label">Start on boot</string>
+    <string name="boost_ceiling_hint">The boost ceiling is calculated from the current audio output.</string>
 
-    <string name="app_info_title">App Info</string>
+    <!-- %1$s = boost as a share of this output's headroom, %2$s = the same in dB -->
+    <string name="boost_gain_format">%1$s · %2$s</string>
+
+    <!-- %1$s = ceiling in dB, %2$s = why it is that number -->
+    <string name="boost_ceiling_dynamic">Up to %1$s on this output — %2$s</string>
+
+    <!-- Sound enhancement -->
+    <string name="enhance_label">Sound enhancement</string>
+    <string name="enhance_hint">Clarity and depth follow the boost level automatically: the harder the boost, the more detail, bass and stereo width come out, within the peak limits.</string>
+    <string name="enhance_hint_dolby">Dolby Atmos is active and re-tunes the sound after BoostX. Turn it off in Settings › Sounds › Sound quality and effects for a clean result.</string>
+    <string name="enhance_hint_legacy">This device predates the multiband engine — automatic clarity and depth run on the classic equalizer, with a coarser curve.</string>
+
+    <!-- Balance -->
+    <string name="balance_label">Balance</string>
+    <string name="balance_slider_desc">Left-right balance slider</string>
+    <string name="balance_center">Center</string>
+    <string name="balance_left_format">Left %s</string>
+    <string name="balance_right_format">Right %s</string>
+
+    <!-- System-wide processing -->
+    <string name="capture_title">System-wide processing</string>
+    <string name="capture_hint">Processes the sound of every app — YouTube, games, any player. It mutes each app at the source and plays a processed copy in its place, so you never hear both.</string>
+    <string name="capture_label">Enable system-wide processing</string>
+    <string name="capture_warning">Adds delay: the sound runs slightly behind the picture. Hardly noticeable with music, it may bother you with video; it is automatically set to the lowest your device can sustain. Equalizer, compression, widening, boost and limiter move into software and follow your changes immediately, and the system effects stop automatically.</string>
+    <string name="capture_notification">System-wide processing is running</string>
+
+    <!-- One-time setup -->
+    <string name="capture_setup_title">One-time setup required</string>
+    <string name="capture_setup_hint">Android does not grant these permissions to apps directly. Run the following commands over ADB from a computer, or through Shizuku on the device itself. They stay in effect after a restart.</string>
+    <string name="capture_copy_commands">Copy commands</string>
+    <string name="capture_copied">Commands copied</string>
+    <string name="capture_setup_done">Setup complete ✓</string>
+    <string name="capture_needs_setup">Setup is incomplete — run the commands below first.</string>
+    <string name="capture_needs_record_permission">The recording permission is needed to capture app audio — the microphone is not opened.</string>
+    <string name="capture_no_projection">Could not get permission to capture audio.</string>
+    <string name="capture_failed">Could not open the capture path.</string>
+
+    <!-- %1$s = delay of the processed copy in ms, %2$s = names of the processed apps -->
+    <string name="capture_running_apps">Running · delay ~%1$s ms · processing: %2$s</string>
+
+    <!-- %1$s = delay of the processed copy in ms -->
+    <string name="capture_running_idle">Running · delay ~%1$s ms · no app is playing sound right now</string>
+
+    <!-- %s = names of apps playing unprocessed -->
+    <string name="capture_unprocessed">Unprocessed: %s</string>
+
+    <!-- Placed between app names in the two lines above -->
+    <string name="list_separator">", "</string>
+    <string name="capture_blocked_note">Apps that block capture of their audio, and games that use the fast audio path, stay unprocessed and are not muted — so they neither go silent nor play twice. If blocking is not detected in advance, only that app is unmuted within two seconds and processing continues for the others.</string>
+    <string name="capture_control_lost">Another app is controlling the same audio effects (an equalizer or audio app) — system-wide processing was stopped so you do not hear the sound twice.</string>
+    <string name="capture_projection_ended">The system stopped the capture permission — from the status bar, or because another app started screen recording or casting.</string>
+    <string name="capture_audio_lost">The audio path was lost and could not be reopened — turn system-wide processing on again.</string>
+    <string name="capture_scan_failed">Reading the audio sessions failed several times in a row — processing was stopped so no app stays muted.</string>
+    <string name="capture_stopped_title">System-wide processing stopped</string>
+    <string name="capture_channel_name">System-wide processing</string>
+    <string name="capture_channel_desc">Keeps audio processing for all apps active</string>
+
+    <!-- Call boost -->
+    <string name="call_boost_label">Boost calls</string>
+    <string name="call_boost_hint">Raises call volume to maximum automatically when a call starts (cellular or internet). BoostX cannot change the tone of call audio on every device — this only controls volume.</string>
+
+    <!-- Gaming mode -->
+    <string name="gaming_mode_label">Gaming mode</string>
+    <string name="gaming_mode_hint">Shortens the processing chain to equalizer, boost and peak protection. Multiband compression softens sharp hits and stereo widening blurs direction — in games, precision matters more than width.</string>
+    <string name="gaming_mode_active">Gaming mode is on — compression and widening are off for sharper hits and more precise direction.</string>
+
+    <!-- Hold to compare -->
+    <string name="compare_button_label">Hold to compare</string>
+    <string name="compare_active_label">Release to restore</string>
+
+    <!-- Effects failure banner -->
+    <string name="effects_failed_title">Audio effects unavailable</string>
+    <string name="effects_failed_message">BoostX could not attach to the system audio engine. This can happen right after boot — try again.</string>
+    <string name="retry_button">Retry</string>
+
+    <string name="preset_balanced">Balanced</string>
+    <string name="preset_vocal">Vocal</string>
+    <string name="preset_bass">Bass</string>
+    <string name="preset_movie">Movie</string>
+    <string name="preset_night">Night</string>
+    <string name="preset_ultra">Ultra</string>
+
+    <string name="app_info_title">App info</string>
     <string name="version_label">Version:</string>
-    <string name="api_level_label">API Level:</string>
+    <string name="device_label">Device:</string>
+    <string name="api_level_label">API level:</string>
     <string name="developer_label">Developer:</string>
     <string name="source_label">Source:</string>
     <string name="session_id_label">Session ID:</string>
     <string name="package_label">Package:</string>
-    <string name="warning_text">Warning: Excessive boost may distort audio or harm speakers.</string>
+    <string name="warning_text">Warning: excessive boost may distort audio or harm speakers.</string>
 
-    <string name="no_device_detected">No Active Output Device Detected</string>
-    <string name="device_name_label">Device Name:</string>
-    <string name="device_type_label">Device Type:</string>
+    <string name="no_device_detected">No active output device detected</string>
+    <string name="device_name_label">Device name:</string>
+    <string name="device_type_label">Device type:</string>
     <string name="device_id_label">Device ID:</string>
     <string name="channels_label">Channels:</string>
     <string name="encodings_label">Encodings:</string>
-    <string name="sample_rates_label">Sample Rates:</string>
+    <string name="sample_rates_label">Sample rates:</string>
+    <string name="codec_label">Codec:</string>
+    <string name="link_label">Link:</string>
+    <string name="headroom_label">Headroom:</string>
+    <string name="latency_label">Latency:</string>
+    <string name="format_unknown">Unknown format</string>
 
     <string name="device_bluetooth">Bluetooth</string>
-    <string name="device_wired_headphones">Wired Headphones</string>
-    <string name="device_usb_audio">USB Audio</string>
-    <string name="device_hdmi">HDMI Output</string>
-    <string name="device_speaker">Device Speaker</string>
+    <string name="device_ble_audio">LE Audio</string>
+    <string name="device_hearing_aid">Hearing aid</string>
+    <string name="device_wired_headphones">Wired headphones</string>
+    <string name="device_usb_audio">USB audio</string>
+    <string name="device_hdmi">HDMI output</string>
+    <string name="device_line_out">Line out</string>
+    <string name="device_speaker">Device speaker</string>
     <string name="device_earpiece">Earpiece</string>
-    <string name="device_unknown">Unknown Device</string>
-    <string name="format_unknown">Unknown Format</string>
+    <string name="device_unknown">Unknown device</string>
+
+    <string name="codec_standard_note">This link is on a standard codec (AAC or SBC), so BoostX has scaled its top-octave lift back to avoid amplifying compression artefacts. Enable LDAC in Developer options to restore the full range.</string>
+
+    <!-- %1$s = local output burst in ms -->
+    <string name="latency_local_format">%1$s (local output, excludes the Bluetooth link)</string>
+
+    <!-- Headroom — how much gain this output can take, and what decides it -->
+    <string name="headroom_format">%1$s · %2$s</string>
+    <string name="headroom_limited">peak-limited</string>
+    <string name="headroom_thermal">reduced, device is hot</string>
+    <string name="headroom_unlimited_path">no limiter, capped</string>
+
+    <!-- Service notifications -->
+    <string name="service_channel_name">BoostX audio service</string>
+    <string name="service_channel_desc">Keeps the audio boost active while the screen is off</string>
+    <string name="service_boost_active">Boost %s — active</string>
+    <string name="service_boost_and_enhance">Boost %1$s · %2$s — active</string>
+    <string name="service_enhance_only">Enhancement on · %s</string>
+    <string name="service_boost_off">Boost off — tap to configure</string>
+    <string name="service_stop">Stop</string>
+    <string name="service_running">● Running in background</string>
+    <string name="service_stopped">○ Service not running</string>
+
+    <!-- Quick Settings tile -->
+    <string name="tile_off">Off</string>
+    <string name="tile_enhance_only">Enhance</string>
+
+    <!-- Hardware facts -->
+    <string name="dolby_active">Dolby Atmos ✓</string>
+    <string name="spatializer_active">Spatial audio ✓</string>
+    <string name="engine_label">Engine: %s</string>
+    <string name="hardware_title">Hardware</string>
+    <string name="hardware_thermal_warning">Device is warm — the boost ceiling was reduced to protect the amplifier.</string>
+    <string name="hardware_spatializer_note">System spatial audio is on; BoostX has stepped its own widening back to avoid smearing the centre image.</string>
+    <string name="hardware_multipoint_note">More than one Bluetooth output is connected. Processing follows whichever output is actually playing.</string>
+
+    <!-- Device profiles -->
+    <string name="profile_loaded">%s — profile loaded</string>
+    <string name="profile_none">%s — no saved profile</string>
+    <string name="profile_saved">Profile saved for %s</string>
+    <string name="save_profile">Save profile</string>
+
+    <!-- Battery optimisation -->
+    <string name="battery_opt_title">Battery optimization</string>
+    <string name="battery_opt_message">Disable battery optimization so BoostX stays active when the screen is off.</string>
+    <string name="settings_label">Settings</string>
+    <string name="cancel_label">Cancel</string>
+
+    <!-- Technical names and symbols, the same in every language -->
+    <string name="info_icon" translatable="false">ⓘ</string>
+    <string name="codec_ldac_hires" translatable="false">LDAC · Hi-Res 96 kHz</string>
+    <string name="codec_ldac" translatable="false">LDAC</string>
+    <string name="codec_a2dp_standard" translatable="false">AAC / SBC</string>
+    <string name="codec_aptx_adaptive" translatable="false">Snapdragon Sound · aptX Adaptive</string>
+    <string name="codec_le_lc3" translatable="false">LE Audio · LC3</string>
+    <string name="codec_hires_pcm" translatable="false">PCM Float · Hi-Res</string>
 </resources>

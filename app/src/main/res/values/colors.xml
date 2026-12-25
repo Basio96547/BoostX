@@ -2,6 +2,26 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="gray">#808080</color>
     <color name="neon_yellow">#CCFF00</color>
+
+    <!-- خلفية الشاشة: تدرّج شعاعي خفيف بدل الأسود المسطّح، لعمق أكثر دون مغادرة الهوية -->
+    <color name="bg_base">#07080A</color>
+    <color name="bg_glow">#12151D</color>
+
+    <!-- أسطح البطاقات: تدرّج رأسي خفيف يفصل الأقسام دون خطوط -->
+    <color name="surface">#13161D</color>
+    <color name="surface_elevated">#191D26</color>
+    <color name="surface_outline">#252B35</color>
+
+    <!-- درجات النص — رمادية بميل بارد خفيف يربطها بلون الأسطح بدل رمادي محايد -->
+    <color name="text_secondary">#9BA3AC</color>
+    <color name="text_tertiary">#5C6470</color>
+
+    <!-- حالات التنبيه: تحذير (سخونة/كوديك) وخطر (تعزيز مرتفع) -->
+    <color name="accent_warning">#FFA94D</color>
+    <color name="accent_danger">#FF4D7E</color>
+    <color name="accent_dim">#3C4400</color>
+
+    <!-- خلفية نافذة معلومات التطبيق -->
+    <color name="dialog_surface">#1B1E24</color>
 </resources>

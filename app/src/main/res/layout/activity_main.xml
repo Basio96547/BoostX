@@ -1,47 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/black"
+    android:background="@drawable/bg_screen"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:padding="20dp">
 
-    <!-- Non-Scrollable Title Bar -->
+    <!-- Title Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="fill"
-        android:layout_marginBottom="24dp"
+        android:layout_marginBottom="4dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp">
+        android:orientation="horizontal">
 
-        <!-- App Title -->
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif"
             android:text="@string/app_name"
             android:textColor="@color/white"
             android:textSize="26sp"
             android:textStyle="bold" />
 
-        <!-- Info Icon -->
         <TextView
             android:id="@+id/infoIcon"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_vertical"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif"
             android:padding="4dp"
-            android:text="ⓘ"
+            android:contentDescription="@string/app_info_title"
+            android:text="@string/info_icon"
             android:textColor="@color/neon_yellow"
             android:textSize="24sp" />
     </LinearLayout>
+
+    <!-- Service status line -->
+    <TextView
+        android:id="@+id/serviceStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp"
+        android:fontFamily="sans-serif"
+        android:text="@string/service_stopped"
+        android:textColor="@color/text_tertiary"
+        android:textSize="12sp" />
 
     <!-- Scrollable Content -->
     <ScrollView
@@ -55,54 +64,204 @@
             android:gravity="start"
             android:orientation="vertical">
 
-            <!-- Audio Device Information -->
-            <TextView
-                android:id="@+id/outputDeviceText"
+            <!-- Audio effects failure banner — visible only if the effects engine failed to attach -->
+            <LinearLayout
+                android:id="@+id/effectsFailedBanner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="48dp"
-                android:fontFamily="monospace"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/output_device_unknown"
-                android:textColor="@color/gray"
-                android:textSize="16sp" />
+                android:layout_marginBottom="20dp"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:background="@drawable/bg_card_danger"
+                android:orientation="vertical"
+                android:padding="18dp"
+                android:visibility="gone">
 
-            <!-- Volume Controls -->
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif"
+                    android:text="@string/effects_failed_title"
+                    android:textColor="@color/accent_danger"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="8dp"
+                    android:fontFamily="sans-serif"
+                    android:text="@string/effects_failed_message"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/retryEffectsButton"
+                    style="@style/Widget.BoostX.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif"
+                    android:text="@string/retry_button"
+                    android:textColor="@color/accent_danger"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/accent_danger"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <!-- بطاقة المخرج: العتاد المرصود، ثم تفاصيل الجهاز، ثم أي تنبيه يقيّد المعالجة.
+                 يملؤها MainActivity.updateHardwareCard() و updateOutputDeviceInfoUI(). -->
             <LinearLayout
-                android:layout_width="fill_parent"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="42dp"
-                android:gravity="start"
-                android:orientation="vertical">
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="20dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="18dp">
 
-                <!-- Volume Information -->
+                <LinearLayout
+                    android:id="@+id/hardwareCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/hardwareTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/hardware_title"
+                        android:textColor="@color/neon_yellow"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/hardwareText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="16dp"
+                        android:layout_marginBottom="16dp"
+                        android:background="@color/surface_outline" />
+                </LinearLayout>
+
+                <!-- جدول تفاصيل الجهاز — أحادي المسافة لأن أعمدته مصفوفة بالمسافات -->
+                <TextView
+                    android:id="@+id/outputDeviceText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:lineSpacingExtra="3dp"
+                    android:text="@string/output_device_unknown"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/hardwareNote"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="@color/accent_warning"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <!-- مقارنة فورية — اضغط مطوّلاً لسماع الإشارة الخام بلا معالجة -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/compareButton"
+                    style="@style/Widget.BoostX.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="@string/compare_button_label"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/surface_outline"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <!-- Bluetooth device profile bar — visible only when BT device connected -->
+            <LinearLayout
+                android:id="@+id/deviceProfileBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:background="@drawable/bg_card_accent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/deviceProfileText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/saveProfileButton"
+                    style="@style/Widget.BoostX.Button.Outlined"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif"
+                    android:text="@string/save_profile"
+                    android:textColor="@color/neon_yellow"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/neon_yellow"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <!-- مستوى الصوت -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
+                android:gravity="start"
+                android:orientation="vertical"
+                android:padding="18dp">
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="24dp"
-                    android:gravity="start"
-                    android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:layout_marginBottom="16dp"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
+                        android:layout_weight="1"
                         android:text="@string/volume_label"
                         android:textColor="@color/white"
-                        android:textSize="18sp"
-                        android:textStyle="normal" />
+                        android:textSize="17sp" />
 
                     <TextView
                         android:id="@+id/volumeLevel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:text="100%"
-                        android:textColor="@color/gray"
-                        android:textSize="18sp" />
+                        tools:text="100%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="17sp" />
                 </LinearLayout>
 
                 <com.google.android.material.slider.Slider
@@ -127,56 +286,56 @@
                     app:trackStopIndicatorSize="0dp" />
             </LinearLayout>
 
-            <!-- Boost Controls -->
+            <!-- التعزيز -->
             <LinearLayout
-                android:layout_width="fill_parent"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
                 android:gravity="start"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:padding="18dp">
 
-                <!-- Boost Information with Switch -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="12dp"
+                    android:baselineAligned="false"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:orientation="horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
                         android:text="@string/boost_label"
                         android:textColor="@color/white"
-                        android:textSize="18sp"
-                        android:textStyle="normal" />
+                        android:textSize="17sp" />
 
                     <TextView
                         android:id="@+id/boostLevel"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
                         android:layout_weight="1"
                         android:fontFamily="monospace"
-                        android:text="0%"
-                        android:textColor="@color/gray"
-                        android:textSize="18sp" />
+                        tools:text="0%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="17sp" />
 
-                    <!-- Gradual Boost Switch (Aligned end) -->
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/gradualBoostSwitch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
                         android:hapticFeedbackEnabled="true"
                         android:minHeight="48dp"
                         android:text="@string/gradual_label"
-                        android:textColor="@color/gray"
+                        android:textColor="@color/text_secondary"
                         android:textIsSelectable="false"
-                        android:textSize="16sp"
-                        android:thumbTint="@color/gray"
-                        android:trackTint="@color/gray"
+                        android:textSize="15sp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline"
                         app:thumbTextPadding="4dp" />
                 </LinearLayout>
 
@@ -185,10 +344,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/boost_slider_desc"
-                    android:stepSize="10"
+                    android:stepSize="1"
                     android:value="0"
                     android:valueFrom="0"
-                    android:valueTo="100"
+                    android:valueTo="10"
                     app:haloRadius="0dp"
                     app:thumbElevation="0dp"
                     app:thumbHeight="40dp"
@@ -197,48 +356,450 @@
                     app:thumbWidth="14dp"
                     app:tickColorActive="@color/neon_yellow"
                     app:tickColorInactive="@color/neon_yellow"
-                    app:tickRadiusActive="6dp"
+                    app:tickRadiusActive="3dp"
                     app:tickRadiusInactive="0dp"
                     app:tickVisible="true"
                     app:trackColorActive="@color/neon_yellow"
                     app:trackHeight="6dp"
                     app:trackInsideCornerSize="2dp"
                     app:trackStopIndicatorSize="0dp" />
+
+                <TextView
+                    android:id="@+id/boostCeilingHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="@string/boost_ceiling_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- Auto Start Switch -->
+            <!-- ── تحسين الصوت ─────────────────────────────────────────────── -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/enhanceTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/enhance_label"
+                        android:textColor="@color/white"
+                        android:textSize="17sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/enhanceSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:hapticFeedbackEnabled="true"
+                        android:minHeight="48dp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline" />
+                </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/enhancePanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- إعدادات النغمة -->
+                <HorizontalScrollView
+                    android:id="@+id/presetScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:scrollbars="none">
+
+                    <com.google.android.material.button.MaterialButtonToggleGroup
+                        android:id="@+id/presetGroup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetBalanced"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_balanced"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetVocal"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_vocal"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetBass"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_bass"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetMovie"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_movie"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetNight"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_night"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/presetUltra"
+                            style="@style/Widget.BoostX.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif"
+                            android:text="@string/preset_ultra"
+                            android:textSize="12sp" />
+                    </com.google.android.material.button.MaterialButtonToggleGroup>
+                </HorizontalScrollView>
+
+                <!-- Balance -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/balanceTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif"
+                        android:text="@string/balance_label"
+                        android:textColor="@color/white"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:id="@+id/balanceLevel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif"
+                        android:text="@string/balance_center"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="16sp" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/balanceSlider"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/balance_slider_desc"
+                    android:stepSize="5"
+                    android:value="0"
+                    android:valueFrom="-100"
+                    android:valueTo="100"
+                    app:haloRadius="0dp"
+                    app:thumbElevation="0dp"
+                    app:thumbHeight="28dp"
+                    app:thumbRadius="28dp"
+                    app:thumbTrackGapSize="8dp"
+                    app:thumbWidth="10dp"
+                    app:tickVisible="false"
+                    app:trackColorActive="@color/neon_yellow"
+                    app:trackHeight="6dp"
+                    app:trackInsideCornerSize="2dp"
+                    app:trackStopIndicatorSize="0dp" />
 
                 <TextView
-                    android:id="@+id/bootStartText"
-                    android:layout_width="0dp"
+                    android:id="@+id/enhanceHint"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="monospace"
-                    android:text="@string/start_on_boot_label"
-                    android:textColor="@color/white"
-                    android:textSize="18sp"
-                    android:textStyle="normal" />
+                    android:layout_marginTop="10dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="@string/enhance_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/bootStartSwitch"
+            <!-- ── المعالجة الشاملة: كتم المصدر + التقاط + معالجة برمجية ───── -->
+            <LinearLayout
+                android:id="@+id/captureCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/capture_title"
+                    android:textColor="@color/white"
+                    android:textSize="17sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/capture_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/captureStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/neon_yellow"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/captureText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/capture_label"
+                        android:textColor="@color/white"
+                        android:textSize="16sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/captureSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:hapticFeedbackEnabled="true"
+                        android:minHeight="48dp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/capture_warning"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/capture_blocked_note"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+
+                <!-- الإعداد لمرة واحدة عبر ADB أو Shizuku -->
+                <TextView
+                    android:id="@+id/captureSetupTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="@string/capture_setup_title"
+                    android:textColor="@color/white"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/captureSetupHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/capture_setup_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+
+                <HorizontalScrollView
+                    android:id="@+id/captureCommandsScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:scrollbars="none">
+
+                    <TextView
+                        android:id="@+id/captureCommands"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/text_secondary"
+                        android:textIsSelectable="true"
+                        android:textSize="11sp" />
+                </HorizontalScrollView>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/captureCopyButton"
+                    style="@style/Widget.BoostX.Button.Outlined"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:hapticFeedbackEnabled="true"
-                    android:minHeight="48dp"
-                    android:thumbTint="@color/gray"
-                    android:trackTint="@color/gray" />
+                    android:layout_marginTop="10dp"
+                    android:text="@string/capture_copy_commands"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/surface_outline"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+
+            <!-- ── وضع الألعاب ──────────────────────────────────────────────── -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/gamingModeText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/gaming_mode_label"
+                        android:textColor="@color/white"
+                        android:textSize="17sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/gamingModeSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:hapticFeedbackEnabled="true"
+                        android:minHeight="48dp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/gamingModeHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="@string/gaming_mode_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- ── النظام ──────────────────────────────────────────────────── -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/bootStartText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/start_on_boot_label"
+                        android:textColor="@color/white"
+                        android:textSize="17sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/bootStartSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:hapticFeedbackEnabled="true"
+                        android:minHeight="48dp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/callBoostText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/call_boost_label"
+                        android:textColor="@color/white"
+                        android:textSize="17sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/callBoostSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:hapticFeedbackEnabled="true"
+                        android:minHeight="48dp"
+                        android:thumbTint="@color/text_tertiary"
+                        android:trackTint="@color/surface_outline" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/callBoostHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="@string/call_boost_hint"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
             </LinearLayout>
 
         </LinearLayout>
-
     </ScrollView>
 </LinearLayout>

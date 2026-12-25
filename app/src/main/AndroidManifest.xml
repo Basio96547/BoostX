@@ -2,41 +2,126 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Permissions -->
+    <!-- Audio permissions -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+
+    <!-- Boot + service persistence -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <!-- AudioBoostService runs as specialUse from Android 14 — see its foregroundType() -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+
+    <!--
+        System-wide playback processing needs each playing app's audio session id, which only
+        the audio service dump exposes. DUMP is signature|privileged|development; the
+        development flag is what lets `adb shell pm grant` hand it over without root. The app
+        cannot request it at runtime and works fine without it — that feature simply stays off.
+        See capture/ShellSetup.kt.
+    -->
+    <uses-permission android:name="android.permission.DUMP"
+        tools:ignore="ProtectedPermissions"/>
+
+    <!-- Android 13+ drops the ongoing-service notification without this -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+    <!-- Battery + wake lock -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+
+    <!-- Bluetooth device name and codec detection (API 31+) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
+        android:minSdkVersion="31"/>
+
+    <!--
+        Package visibility (Android 11+). System-wide capture learns which uid is playing from the
+        audio dump, and without this every app outside our own is invisible: the uid cannot be
+        turned into a package, so the capture-policy log never matches and the UI can only show
+        numbers. Launchable apps are the ones that play audio, and querying them needs no
+        special permission.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
 
     <application
+        android:name=".BoostXApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.BoostX"
-        tools:targetApi="31">
+        tools:targetApi="33">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.BoostX">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
 
+        <!--
+            Foreground service that keeps the global effect chain alive in the background.
+            mediaPlayback below Android 14, specialUse from it: Android 15 forbids starting a
+            mediaPlayback service from BOOT_COMPLETED, and this service plays nothing itself.
+        -->
+        <service
+            android:name=".AudioBoostService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Holds the system-wide audio effect chain (loudness boost, tone and limiter on the output mix) while the user keeps it enabled, including from boot."/>
+        </service>
+
+        <!--
+            System-wide capture. Android 10+ only, which is why the class is @RequiresApi(Q);
+            below that AudioPlaybackCapture does not exist and the feature is hidden.
+        -->
+        <service
+            android:name=".capture.SystemAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
+
+        <!-- Quick Settings tile for One UI notification panel -->
+        <service
+            android:name=".QuickBoostTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_boost"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true"/>
+        </service>
+
+        <!--
+            Unexported: the system reaches it regardless, for BOOT_COMPLETED and for the
+            QUICKBOOT_POWERON some vendors send after a fast boot, while other apps cannot.
+        -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
 
