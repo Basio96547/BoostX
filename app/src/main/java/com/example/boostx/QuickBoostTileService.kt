@@ -17,15 +17,7 @@ class QuickBoostTileService : TileService() {
         val prefs = getSharedPreferences(AudioBoostService.PREFS, MODE_PRIVATE)
         val currentBoost = prefs.getFloat(AudioBoostService.KEY_BOOST, 0f)
 
-        val nextBoost = if (currentBoost > 0f) {
-            0f
-        } else {
-            // Half the ceiling is the sane default when the tile turns boost back on. Only a
-            // floor is applied here — AudioController.applyBoost() does the real upper-bound
-            // clamp, after first rescaling a legacy 0–100-scale value if one is still stored.
-            prefs.getFloat(AudioBoostService.KEY_LAST_ACTIVE_BOOST, AudioController.MAX_BOOST_PERCENT / 2f)
-                .coerceAtLeast(1f)
-        }
+        val nextBoost = if (currentBoost > 0f) 0f else AudioController.BOOST_ON
 
         // Written first, so a service started fresh by this click restores the new value too.
         prefs.edit { putFloat(AudioBoostService.KEY_BOOST, nextBoost) }
@@ -52,7 +44,7 @@ class QuickBoostTileService : TileService() {
             // Tile subtitles arrived in Android 10; before it the label is all there is.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = when {
-                    boost > 0f -> Format.boost(boost)
+                    boost > 0f -> getString(R.string.boost_label)
                     enhance -> getString(R.string.tile_enhance_only)
                     else -> getString(R.string.tile_off)
                 }

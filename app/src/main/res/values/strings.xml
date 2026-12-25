@@ -7,30 +7,12 @@
     <string name="output_device_unknown">Output device: unknown</string>
     <string name="volume_label">Volume</string>
     <string name="volume_slider_desc">Volume level slider</string>
-    <string name="boost_label">Boost</string>
-    <string name="gradual_label">Gradual</string>
-    <string name="boost_slider_desc">Boost level slider</string>
+    <string name="boost_label">Louder</string>
     <string name="start_on_boot_label">Start on boot</string>
-    <string name="boost_ceiling_hint">The boost ceiling is calculated from the current audio output.</string>
-
-    <!-- %1$s = boost as a share of this output's headroom, %2$s = the same in dB -->
-    <string name="boost_gain_format">%1$s · %2$s</string>
-
-    <!-- %1$s = ceiling in dB, %2$s = why it is that number -->
-    <string name="boost_ceiling_dynamic">Up to %1$s on this output — %2$s</string>
 
     <!-- Sound enhancement -->
-    <string name="enhance_label">Sound enhancement</string>
-    <string name="enhance_hint">Clarity and depth follow the boost level automatically: the harder the boost, the more detail, bass and stereo width come out, within the peak limits.</string>
     <string name="enhance_hint_dolby">Dolby Atmos is active and re-tunes the sound after BoostX. Turn it off in Settings › Sounds › Sound quality and effects for a clean result.</string>
-    <string name="enhance_hint_legacy">This device predates the multiband engine — automatic clarity and depth run on the classic equalizer, with a coarser curve.</string>
-
-    <!-- Balance -->
-    <string name="balance_label">Balance</string>
-    <string name="balance_slider_desc">Left-right balance slider</string>
-    <string name="balance_center">Center</string>
-    <string name="balance_left_format">Left %s</string>
-    <string name="balance_right_format">Right %s</string>
+    <string name="enhance_hint_legacy">This device predates the multiband engine, so the modes run on the classic equalizer with a coarser curve.</string>
 
     <!-- System-wide processing -->
     <string name="capture_title">System-wide processing</string>
@@ -88,12 +70,12 @@
     <string name="effects_failed_message">BoostX could not attach to the system audio engine. This can happen right after boot — try again.</string>
     <string name="retry_button">Retry</string>
 
-    <string name="preset_balanced">Balanced</string>
-    <string name="preset_vocal">Vocal</string>
-    <string name="preset_bass">Bass</string>
-    <string name="preset_movie">Movie</string>
+    <string name="preset_balanced">Best for listening</string>
+    <string name="preset_vocal">Vocals</string>
+    <string name="preset_bass">Deep bass</string>
+    <string name="preset_movie">Cinema</string>
     <string name="preset_night">Night</string>
-    <string name="preset_ultra">Ultra</string>
+    <string name="preset_ultra">Signature</string>
 
     <string name="app_info_title">App info</string>
     <string name="version_label">Version:</string>
@@ -143,10 +125,10 @@
     <!-- Service notifications -->
     <string name="service_channel_name">BoostX audio service</string>
     <string name="service_channel_desc">Keeps the audio boost active while the screen is off</string>
-    <string name="service_boost_active">Boost %s — active</string>
-    <string name="service_boost_and_enhance">Boost %1$s · %2$s — active</string>
-    <string name="service_enhance_only">Enhancement on · %s</string>
-    <string name="service_boost_off">Boost off — tap to configure</string>
+    <string name="service_boost_active">Louder is on</string>
+    <string name="service_boost_and_enhance">%s · louder</string>
+    <string name="service_enhance_only">Playing through: %s</string>
+    <string name="service_boost_off">Off — tap to choose a sound</string>
     <string name="service_stop">Stop</string>
     <string name="service_running">● Running in background</string>
     <string name="service_stopped">○ Service not running</string>
@@ -184,4 +166,26 @@
     <string name="codec_aptx_adaptive" translatable="false">Snapdragon Sound · aptX Adaptive</string>
     <string name="codec_le_lc3" translatable="false">LE Audio · LC3</string>
     <string name="codec_hires_pcm" translatable="false">PCM Float · Hi-Res</string>
+
+    <!-- Ready-made modes and the parts of them that can be cancelled -->
+    <string name="modes_title">Choose your sound</string>
+    <string name="mode_off_hint">Tap one and you hear it right away.</string>
+    <string name="mode_on_hint">Now on: %s. Tap it again to turn it off.</string>
+    <string name="preset_balanced_hint">Natural balance for any song</string>
+    <string name="preset_ultra_hint">Full bass, detail and width</string>
+    <string name="preset_bass_hint">Deeper, with more punch</string>
+    <string name="preset_vocal_hint">The singer closer and clearer</string>
+    <string name="preset_movie_hint">Wide, with clearer dialogue</string>
+    <string name="preset_night_hint">Lifts the quiet, tames the loud</string>
+    <string name="features_title">Extras</string>
+    <string name="features_hint">Tap to turn one on or off. The settings are done for you.</string>
+    <string name="boost_hint">Raises the volume and protects the peaks</string>
+    <string name="feature_bass">Bass</string>
+    <string name="feature_bass_hint">Depth in the low notes</string>
+    <string name="feature_clarity">Clarity</string>
+    <string name="feature_clarity_hint">Detail in voices and instruments</string>
+    <string name="feature_space">Space</string>
+    <string name="feature_space_hint">A wider stage</string>
+    <string name="feature_fullness">Low-volume fullness</string>
+    <string name="feature_fullness_hint">Bass you can still hear when it is quiet</string>
 </resources>

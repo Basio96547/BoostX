@@ -18,7 +18,8 @@ class DeviceProfileManager(context: Context) {
     data class Profile(
         val boostLevel: Float,
         val preset: AudioController.Preset,
-        val enhance: Boolean
+        val enhance: Boolean,
+        val features: Set<Feature>
     )
 
     fun profileKey(deviceType: Int, productName: CharSequence?): String {
@@ -38,16 +39,18 @@ class DeviceProfileManager(context: Context) {
             putFloat("${key}_boost", profile.boostLevel)
             putString("${key}_preset", profile.preset.key)
             putBoolean("${key}_enhance", profile.enhance)
+            for (feature in Feature.entries) putBoolean("${key}_${feature.key}", feature in profile.features)
         }
     }
 
     fun load(key: String): Profile? {
         if (!has(key)) return null
         return Profile(
-            // Profiles saved by older builds stored boost as an Int on the 0–100 scale.
+            // Profiles saved by the oldest builds stored boost as an Int.
             boostLevel = legacySafeBoost(key),
             preset = AudioController.Preset.fromKey(prefs.getString("${key}_preset", null)),
-            enhance = prefs.getBoolean("${key}_enhance", false)
+            enhance = prefs.getBoolean("${key}_enhance", false),
+            features = Feature.load(prefs, "${key}_")
         )
     }
 
@@ -56,7 +59,6 @@ class DeviceProfileManager(context: Context) {
     private fun legacySafeBoost(key: String): Float = try {
         AudioController.migrateBoost(prefs.getFloat("${key}_boost", 0f))
     } catch (_: ClassCastException) {
-        // 0–100 scale rescaled onto the new 0–10 ceiling.
-        prefs.getInt("${key}_boost", 0) / 10f
-    }.coerceIn(0f, AudioController.MAX_BOOST_PERCENT)
+        AudioController.migrateBoost(prefs.getInt("${key}_boost", 0).toFloat())
+    }
 }

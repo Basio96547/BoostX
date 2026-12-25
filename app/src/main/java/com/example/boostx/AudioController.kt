@@ -5,7 +5,6 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -20,24 +19,23 @@ import kotlin.math.roundToInt
 class AudioController(private val context: Context) {
 
     companion object {
-        /**
-         * The boost slider's scale. It is a percentage of *this device's* safe headroom,
-         * not an absolute gain — 10 on a wired flagship is far more dB than 10 on the
-         * built-in speaker of a mid-range phone. [HardwareProfile.gainCeilingDb] owns the
-         * conversion; see [gainCeilingDb].
-         */
+        /** Full scale of a stored boost: a share of *this output's* safe headroom, see [gainCeilingDb]. */
         const val MAX_BOOST_PERCENT = 10f
 
         /**
-         * Builds before the [MAX_BOOST_PERCENT] ceiling stored boost on a 0–100 scale. Every
-         * reader of a stored boost goes through this, so a legacy value is rescaled wherever it
-         * surfaces — engine, UI, quick tile or capture — instead of in one place only.
+         * What the boost button gives. The full headroom would leave a loud master to the
+         * limiter for most of its gain, and flattening a song that far costs more than the
+         * extra loudness is worth.
          */
-        fun migrateBoost(level: Float): Float =
-            if (level > MAX_BOOST_PERCENT) level / 10f else level
+        const val BOOST_ON = 6f
+
+        /**
+         * Boost used to be a slider. Every reader of a stored boost goes through this, so any
+         * value an older build saved means the same thing today: on.
+         */
+        fun migrateBoost(level: Float): Float = if (level > 0f) BOOST_ON else 0f
 
         private const val CHANNELS = 2
-        private val MBC_BANDS = Voicing.MBC_CUTOFFS.size
 
         private val ENCODING_NAMES = mapOf(
             AudioFormat.ENCODING_PCM_16BIT to "PCM 16-bit",
@@ -51,22 +49,6 @@ class AudioController(private val context: Context) {
             AudioFormat.ENCODING_AAC_HE_V1 to "AAC HE v1",
             AudioFormat.ENCODING_AAC_HE_V2 to "AAC HE v2"
         )
-
-        /** Extra excursion margin on the built-in speaker: hold peaks further from the rails. */
-        private const val SPEAKER_LIMITER_CEILING_DB = -2f
-
-        /**
-         * How far below the ceiling the platform limiter's threshold sits.
-         *
-         * The AOSP `DynamicsProcessing` limiter — the implementation behind the effect on both
-         * target devices — does not detect peaks. It measures the RMS of each FFT block and
-         * compresses that envelope at the configured ratio, so a waveform's peaks ride above the
-         * threshold by their crest factor. Three dB is the crest factor of a sine: the steadiest
-         * loud signal there is, and the one the detector reads most accurately. Anything spikier
-         * still overshoots, which is why this is a margin and not a guarantee — and why the
-         * software chain uses a true lookahead peak limiter instead.
-         */
-        private const val LIMITER_RMS_MARGIN_DB = 3f
 
         private const val CALL_POLL_INTERVAL_MS = 2000L
 
@@ -88,35 +70,31 @@ class AudioController(private val context: Context) {
     }
 
     /**
-     * Voicing presets. `curve` is the base pre-EQ shape in dB (one entry per [Voicing.EQ_CUTOFFS] band),
-     * `density` drives the multiband compressor (perceived loudness without peaks) and
-     * `space` drives the virtualizer (stereo depth / soundstage).
+     * The ready-made modes. The amounts are fixed here on purpose: the app offers a choice of
+     * sounds, not controls for making one.
      */
     enum class Preset(
         val key: String,
         val labelRes: Int,
-        val curve: FloatArray,
+        val hintRes: Int,
+        /** Shelf below 105 Hz (200 Hz on the phone's speaker), in dB. */
+        val bassDb: Float,
+        /** Presence, air and a cleaner low-mid, 0–1. */
+        val clarity: Float,
+        /** Lift where a singer's voice sits, in dB. */
+        val voiceDb: Float,
+        /** Multiband compression, 0–1 — see [Voicing.mbcBand]. */
         val density: Float,
+        /** Stereo width, 0–1. */
         val space: Float
     ) {
-        BALANCED("balanced", R.string.preset_balanced,
-            floatArrayOf(0.5f, -0.5f, 0f, 0.5f, 0.5f, 0.5f), 0.25f, 0.30f),
-        VOCAL("vocal", R.string.preset_vocal,
-            floatArrayOf(-1.0f, -1.5f, 0.5f, 2.0f, 1.5f, 0.5f), 0.35f, 0.15f),
-        BASS("bass", R.string.preset_bass,
-            floatArrayOf(3.0f, 0.5f, -0.5f, 0f, 0.5f, 0.5f), 0.30f, 0.35f),
-        MOVIE("movie", R.string.preset_movie,
-            floatArrayOf(2.0f, -1.0f, 0f, 1.0f, 1.5f, 1.5f), 0.45f, 0.80f),
-        NIGHT("night", R.string.preset_night,
-            floatArrayOf(-0.5f, -1.0f, 0.5f, 1.5f, 1.0f, 0f), 0.90f, 0.20f),
-
-        /**
-         * Everything the hardware will give: full-band lift, heavy multiband density so the
-         * average sits high without the peaks moving, and a wide stage. Meant for capable
-         * output — on the built-in speaker the route scaling pulls most of the sub back out.
-         */
-        ULTRA("ultra", R.string.preset_ultra,
-            floatArrayOf(2.5f, -1.5f, -0.5f, 1.5f, 2.5f, 3.0f), 0.60f, 0.55f);
+        /** The reference: what listening tests prefer, and little else. */
+        BALANCED("balanced", R.string.preset_balanced, R.string.preset_balanced_hint, 3.0f, 0.20f, 0f, 0.10f, 0.10f),
+        ULTRA("ultra", R.string.preset_ultra, R.string.preset_ultra_hint, 4.5f, 0.55f, 0f, 0.20f, 0.40f),
+        BASS("bass", R.string.preset_bass, R.string.preset_bass_hint, 7.5f, 0.30f, 0f, 0.15f, 0.20f),
+        VOCAL("vocal", R.string.preset_vocal, R.string.preset_vocal_hint, 1.5f, 0.35f, 2.0f, 0.20f, 0.10f),
+        MOVIE("movie", R.string.preset_movie, R.string.preset_movie_hint, 4.0f, 0.40f, 1.0f, 0.40f, 0.60f),
+        NIGHT("night", R.string.preset_night, R.string.preset_night_hint, 1.5f, 0.35f, 1.0f, 0.90f, 0.10f);
 
         companion object {
             fun fromKey(key: String?): Preset =
@@ -135,7 +113,6 @@ class AudioController(private val context: Context) {
 
     // Legacy chain — used on API < 28 where DynamicsProcessing does not exist.
     private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
 
     var audioSessionID: Int = 0
@@ -162,6 +139,19 @@ class AudioController(private val context: Context) {
         }
     }
 
+    /** What the open effect was last given, so only the difference has to be sent. */
+    private var appliedChain: PlatformChain? = null
+
+    /**
+     * Second attempt at the whole voicing, for HALs that drop the first one.
+     * Declared ahead of `init`, which already schedules it: below it this was still null then,
+     * and the first start of the service never got its second attempt.
+     */
+    private val resendToneStage = Runnable {
+        appliedChain = null
+        applyDynamicsProcessing()
+    }
+
     // Tracked per engine — one engine repeatedly succeeding must not reset the
     // other's failure count, or a persistently-failing engine can retry forever
     // without ever tripping effectsFailed (see onSetupSucceeded/scheduleRetryOrFallback).
@@ -179,28 +169,22 @@ class AudioController(private val context: Context) {
     var boostLevel: Float = 0f
         private set
 
-    /**
-     * Clarity + depth lift, 0–100. No longer independent controls — merged into one value
-     * tied to the boost percentage, so a harder boost automatically earns more presence/air
-     * and more sub/stage without a separate knob to manage. See [applyBoost].
-     */
-    var toneLift: Int = 0
-        private set
     var preset: Preset = Preset.BALANCED
         private set
     var enhanceEnabled: Boolean = false
         private set
 
-    /** -100 (hard left) .. 0 (center) .. 100 (hard right). Per-channel gain trim, DynamicsProcessing only. */
-    var balance: Int = 0
+    /** The parts of the mode the listener has not cancelled. */
+    var features: Set<Feature> = Feature.ALL
         private set
+
     var callBoostEnabled: Boolean = false
         private set
 
     /**
-     * Gaming chain: tone, gain and the limiter, with no multiband compression and no stereo
-     * widening. Compression's attack softens the transients a game needs to land on time, and
-     * the widener's crossfeed smears the image positional audio depends on.
+     * Gaming chain: tone, gain and the limiter on a short block, with no multiband compression
+     * and no stereo widening. Compression's attack softens the transients a game needs to land
+     * on time, and the widener's crossfeed smears the image positional audio depends on.
      */
     var gamingModeEnabled: Boolean = false
         private set
@@ -237,14 +221,8 @@ class AudioController(private val context: Context) {
     var route: HardwareProfile.Route = HardwareProfile.Route.SPEAKER
         private set
 
-    private val onSpeaker: Boolean
-        get() = Voicing.isSpeakerRoute(route)
-
-    private val onHeadphones: Boolean
-        get() = route == HardwareProfile.Route.WIRED ||
-            route == HardwareProfile.Route.USB ||
-            route == HardwareProfile.Route.BLUETOOTH ||
-            route == HardwareProfile.Route.BLUETOOTH_LE
+    /** How far the media volume is below its maximum on this output, in dB. */
+    private var attenuationDb = 0f
 
     // ── Hardware facts, surfaced for the UI ───────────────────────────────────
 
@@ -271,7 +249,7 @@ class AudioController(private val context: Context) {
             thermalScale = hardware.thermalScale
         )
 
-    /** Clean gain the boost slider is currently asking for, in dB. */
+    /** Clean gain the boost is currently asking for, in dB. */
     val boostGainDb: Float
         get() = boostLevel / MAX_BOOST_PERCENT * gainCeilingDb
 
@@ -302,6 +280,8 @@ class AudioController(private val context: Context) {
             applyAll()
             onHeadroomChanged?.invoke()
         }
+        // Both the low-volume tone and the compressor thresholds depend on the volume.
+        hardware.startVolumeMonitoring { applyAll() }
         // Call-state polling only starts once Call Boost is actually enabled — see setCallBoostEnabled.
     }
 
@@ -311,7 +291,7 @@ class AudioController(private val context: Context) {
     // The whole chain hangs off session 0 (the global output mix) so it applies
     // to every app. On API 28+ DynamicsProcessing carries the tone shaping,
     // the multiband compressor, the peak limiter *and the make-up gain*; older
-    // devices fall back to LoudnessEnhancer + Equalizer + BassBoost. Samsung
+    // devices fall back to LoudnessEnhancer + Equalizer. Samsung
     // One UI intercepts LoudnessEnhancer at session 0, which is why
     // DynamicsProcessing is built first there.
     // ──────────────────────────────────────────────────────────────────────────
@@ -324,7 +304,7 @@ class AudioController(private val context: Context) {
             setupLoudnessEnhancer()
         } else {
             setupLoudnessEnhancer()
-            if (supportsAdvancedEngine) setupDynamicsProcessing() else setupLegacyChain()
+            if (supportsAdvancedEngine) setupDynamicsProcessing() else setupEqualizer()
         }
 
         // Virtualizer is the only stereo-depth effect available without root and
@@ -335,11 +315,6 @@ class AudioController(private val context: Context) {
         // can be silently dropped by the HAL. See [SETUP_SETTLE_MS].
         handler.removeCallbacks(resendToneStage)
         handler.postDelayed(resendToneStage, SETUP_SETTLE_MS)
-    }
-
-    /** Second attempt at the tone stage, for HALs that drop the first one. */
-    private val resendToneStage = Runnable {
-        applyDynamicsProcessing(buildEqCurve())
     }
 
     private fun setupLoudnessEnhancer() {
@@ -357,15 +332,7 @@ class AudioController(private val context: Context) {
         // guard stays visible to lint — DynamicsProcessing is API 28 throughout.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         try {
-            val config = DynamicsProcessing.Config.Builder(
-                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                CHANNELS,
-                true, Voicing.EQ_CUTOFFS.size, // pre-EQ  — tone shaping (clarity / depth)
-                true, MBC_BANDS,               // MBC     — density + the make-up gain
-                false, 0,                      // post-EQ — unused
-                true                           // limiter — last stage, peak safety
-            ).build()
-            dynamicsProcessing = DynamicsProcessing(0, 0, config)
+            dynamicsProcessing = DynamicsProcessing(0, 0, configFor(platformChain()))
             dpRetryAttempt = 0
             onSetupSucceeded()
         } catch (e: Exception) {
@@ -380,12 +347,9 @@ class AudioController(private val context: Context) {
         }
     }
 
-    private fun setupLegacyChain() {
+    private fun setupEqualizer() {
         try {
             equalizer = Equalizer(0, 0)
-        } catch (_: Exception) {}
-        try {
-            bassBoost = BassBoost(0, 0)
         } catch (_: Exception) {}
     }
 
@@ -450,10 +414,9 @@ class AudioController(private val context: Context) {
         loudnessEnhancer = null
         dynamicsProcessing?.release()
         dynamicsProcessing = null
+        appliedChain = null
         equalizer?.release()
         equalizer = null
-        bassBoost?.release()
-        bassBoost = null
         virtualizer?.release()
         virtualizer = null
     }
@@ -466,8 +429,6 @@ class AudioController(private val context: Context) {
         // Every caller (UI, service restore, boot, quick tile, device profile) is covered here,
         // whether or not it happened to pass a legacy-scale value straight through.
         boostLevel = migrateBoost(level).coerceIn(0f, MAX_BOOST_PERCENT)
-        // Clarity/depth are no longer a separate control — they track the boost percentage.
-        toneLift = Voicing.toneLiftFor(boostLevel)
         applyAll()
     }
 
@@ -499,14 +460,17 @@ class AudioController(private val context: Context) {
         applyAll()
     }
 
-    /** -100 (hard left) .. 100 (hard right). DynamicsProcessing only — no-op on the legacy chain. */
-    fun applyBalance(value: Int) {
-        balance = value.coerceIn(-100, 100)
+    fun setFeatures(enabled: Set<Feature>) {
+        features = enabled
         applyAll()
     }
 
     fun setGamingModeEnabled(enabled: Boolean) {
-        gamingModeEnabled = enabled
+        if (gamingModeEnabled != enabled) {
+            gamingModeEnabled = enabled
+            // The block length is fixed when the effect opens, so the short one needs a new effect.
+            setupEffects()
+        }
         applyAll()
     }
 
@@ -547,17 +511,16 @@ class AudioController(private val context: Context) {
     /** Re-applies boost + enhancement to whatever effects currently exist. */
     fun applyAll() {
         try {
-            // Not once the retries have given up: every slider tick would otherwise rebuild the
+            // Not once the retries have given up: every change would otherwise rebuild the
             // whole chain against an audio daemon that has already refused it three times. The
             // banner's Retry button (retrySetup) is the way back from there.
             if (loudnessEnhancer == null && dynamicsProcessing == null && !effectsFailed) {
                 setupEffects()
             }
 
-            val gains = buildEqCurve()
             applyLoudnessEnhancer()
-            applyDynamicsProcessing(gains)
-            applyLegacyChain(gains)
+            applyDynamicsProcessing()
+            applyEqualizer()
             applyVirtualizer()
         } catch (e: Exception) {
             e.printStackTrace()
@@ -568,13 +531,16 @@ class AudioController(private val context: Context) {
     // Tone engine
     // ──────────────────────────────────────────────────────────────────────────
 
-    /** The pre-EQ stage runs only for the voicing now. */
-    private val toneStageActive: Boolean
-        get() = enhanceEnabled
+    /** The mode's tone — shared with the software chain, see [Voicing.tone]. */
+    private fun tone(): List<Voicing.Filter> {
+        attenuationDb = lastActiveDevice?.let { hardware.mediaAttenuationDb(it.type) } ?: 0f
+        return Voicing.tone(enhanceEnabled, preset, features, route, codecTier, attenuationDb)
+    }
 
-    /** Final pre-EQ curve — shared with the software chain, see [Voicing.eqCurve]. */
-    private fun buildEqCurve(): FloatArray =
-        Voicing.eqCurve(enhanceEnabled, preset, toneLift, route, codecTier)
+    private fun platformChain(): PlatformChain = PlatformChain.of(
+        tone(), Voicing.density(enhanceEnabled, gamingModeEnabled, preset), boostGainDb,
+        route, attenuationDb, gamingModeEnabled
+    )
 
     /**
      * LoudnessEnhancer is a plain gain stage with nothing after it, so it only carries the
@@ -610,69 +576,71 @@ class AudioController(private val context: Context) {
      *
      * The MBC bands' `postGain`, by contrast, is applied inside the MBC stage — before the
      * limiter measures anything. So the make-up gain rides there now, the limiter really is the
-     * last thing the signal meets, and its own `postGain` carries only the balance trim, which
-     * can only ever turn a channel down.
+     * last thing the signal meets.
+     *
+     * Each parameter is a round trip to the audio server, hence the comparison with
+     * [appliedChain]. The band edges never change after the effect is opened, so sending single
+     * bands cannot break the framework's ascending-cutoff rule.
      */
-    private fun applyDynamicsProcessing(gains: FloatArray) {
+    private fun applyDynamicsProcessing() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val dp = dynamicsProcessing ?: return
         try {
-            val headroom = Voicing.eqHeadroomDb(gains)
-            dp.setInputGainAllChannelsTo(-headroom)
-
-            // Push the whole stage in one shot — band-by-band updates can transiently
-            // break the framework's ascending-cutoff rule and get rejected.
-            val eq = dp.getPreEqByChannelIndex(0)
-            eq.isEnabled = toneStageActive
-            gains.forEachIndexed { i, gain ->
-                val band = eq.getBand(i)
-                band.isEnabled = true
-                band.cutoffFrequency = Voicing.EQ_CUTOFFS[i]
-                band.gain = gain
-                eq.setBand(i, band)
+            val chain = platformChain()
+            val old = appliedChain
+            if (chain.inputGainDb != old?.inputGainDb) dp.setInputGainAllChannelsTo(chain.inputGainDb)
+            chain.eqGainsDb.forEachIndexed { i, gain ->
+                if (gain != old?.eqGainsDb?.get(i)) dp.setPreEqBandAllChannelsTo(i, eqBand(i, gain))
             }
-            dp.setPreEqAllChannelsTo(eq)
-
-            // The requested boost plus half the EQ headroom back — ahead of the limiter.
-            applyMbc(dp, makeUpDb = boostGainDb + headroom * 0.5f)
-
-            // Micro-speakers need the extra excursion margin more than the last dB.
-            val ceiling = if (onSpeaker) SPEAKER_LIMITER_CEILING_DB
-                          else HardwareProfile.LIMITER_CEILING_DB
-            val threshold = ceiling - LIMITER_RMS_MARGIN_DB
-
-            if (balance == 0) {
-                // Common case: both channels are identical — one call instead of CHANNELS.
-                val limiter = dp.getLimiterByChannelIndex(0)
-                configureLimiter(limiter, threshold, postGainDb = 0f)
-                dp.setLimiterAllChannelsTo(limiter)
-            } else {
-                for (channel in 0 until CHANNELS) {
-                    val limiter = dp.getLimiterByChannelIndex(channel)
-                    // A cut after the limiter can only lower the level, so the ceiling holds.
-                    configureLimiter(limiter, threshold, Voicing.balanceTrimDb(balance, channel))
-                    dp.setLimiterByChannelIndex(channel, limiter)
-                }
+            chain.mbc.forEachIndexed { i, band ->
+                if (band != old?.mbc?.get(i)) dp.setMbcBandAllChannelsTo(i, mbcBand(i, band))
             }
+            if (chain.limiterThresholdDb != old?.limiterThresholdDb) {
+                dp.setLimiterAllChannelsTo(limiter(chain.limiterThresholdDb))
+            }
+            appliedChain = chain
 
-            dp.enabled = (boostLevel > 0f || toneStageActive || balance != 0) && !effectsSuppressed
+            dp.enabled = (boostLevel > 0f || enhanceEnabled) && !effectsSuppressed
         } catch (_: Exception) {}
     }
 
+    /** The effect opens with its whole voicing, so its very first block is already right. */
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun configureLimiter(limiter: DynamicsProcessing.Limiter, threshold: Float, postGainDb: Float) {
-        limiter.isEnabled = true
-        limiter.attackTime = 1f
-        limiter.releaseTime = 60f
-        limiter.ratio = 10f
-        limiter.threshold = threshold
-        limiter.postGain = postGainDb
+    private fun configFor(chain: PlatformChain): DynamicsProcessing.Config {
+        val eq = DynamicsProcessing.Eq(true, true, chain.eqGainsDb.size)
+        chain.eqGainsDb.forEachIndexed { i, gain -> eq.setBand(i, eqBand(i, gain)) }
+        val mbc = DynamicsProcessing.Mbc(true, true, chain.mbc.size)
+        chain.mbc.forEachIndexed { i, band -> mbc.setBand(i, mbcBand(i, band)) }
+        return DynamicsProcessing.Config.Builder(
+            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+            CHANNELS,
+            true, chain.eqGainsDb.size, // pre-EQ  — the mode's tone
+            true, chain.mbc.size,       // MBC     — density + the make-up gain
+            false, 0,                   // post-EQ — unused
+            true                        // limiter — last stage, peak safety
+        )
+            .setPreferredFrameDuration(chain.frameMs)
+            .setInputGainAllChannelsTo(chain.inputGainDb)
+            .setPreEqAllChannelsTo(eq)
+            .setMbcAllChannelsTo(mbc)
+            .setLimiterAllChannelsTo(limiter(chain.limiterThresholdDb))
+            .build()
     }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun eqBand(index: Int, gainDb: Float) =
+        DynamicsProcessing.EqBand(true, PlatformChain.BAND_EDGES[index], gainDb)
+
+    /** Both channels share link group 0, so limiting never pulls the stereo image sideways. */
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun limiter(thresholdDb: Float) = DynamicsProcessing.Limiter(
+        true, true, 0, PlatformChain.LIMITER_ATTACK_MS, PlatformChain.LIMITER_RELEASE_MS,
+        PlatformChain.LIMITER_RATIO, thresholdDb, 0f
+    )
 
     /**
      * Multiband compression is what makes quiet detail audible without turning peaks into
-     * clipping — the "density" half of clarity, and the whole point of the Night and Ultra
-     * presets.
+     * clipping — the whole point of the night mode.
      *
      * The stage is switched on whenever the chain is, even with density at zero: it also
      * carries the make-up gain (see [applyDynamicsProcessing]). At ratio 1 the compressor
@@ -680,65 +648,34 @@ class AudioController(private val context: Context) {
      * compression off without losing its boost.
      */
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun applyMbc(dp: DynamicsProcessing, makeUpDb: Float) {
-        val density = Voicing.density(enhanceEnabled, gamingModeEnabled, preset)
-        val mbc = dp.getMbcByChannelIndex(0)
-        mbc.isEnabled = true
-        for (i in 0 until MBC_BANDS) {
-            val params = Voicing.mbcBand(i, density)
-            val band = mbc.getBand(i)
-            band.isEnabled = true
-            band.cutoffFrequency = Voicing.MBC_CUTOFFS[i]
-            band.attackTime = params.attackMs
-            band.releaseTime = params.releaseMs
-            band.ratio = params.ratio
-            band.threshold = params.thresholdDb
-            band.kneeWidth = params.kneeDb
-            // Held fully open. A threshold expander is the blunt way to chase a noise floor:
-            // it cannot tell hiss from a reverb tail or a quiet consonant, so it either does
-            // nothing or audibly chews the ends off words — better to leave it out entirely.
-            band.noiseGateThreshold = -100f
-            band.expanderRatio = 1f
-            band.preGain = 0f
-            band.postGain = params.postGainDb + makeUpDb
-            mbc.setBand(i, band)
-        }
-        dp.setMbcAllChannelsTo(mbc)
-    }
+    private fun mbcBand(index: Int, band: Voicing.MbcBand) = DynamicsProcessing.MbcBand(
+        true, Voicing.MBC_CUTOFFS[index], band.attackMs, band.releaseMs, band.ratio,
+        band.thresholdDb, band.kneeDb,
+        // Held fully open. A threshold expander is the blunt way to chase a noise floor:
+        // it cannot tell hiss from a reverb tail or a quiet consonant, so it either does
+        // nothing or audibly chews the ends off words — better to leave it out entirely.
+        -100f, 1f,
+        0f, band.postGainDb
+    )
 
     /** API < 28 path: same intent, coarser tools. */
-    private fun applyLegacyChain(gains: FloatArray) {
-        equalizer?.let { eq ->
-            try {
-                val bands = eq.numberOfBands.toInt()
-                val range = eq.bandLevelRange           // [min, max] in mB
-                for (b in 0 until bands) {
-                    val centerHz = eq.getCenterFreq(b.toShort()) / 1000f   // mHz → Hz
-                    val gainMb = (gainAtFrequency(gains, centerHz) * 100).roundToInt()
-                    eq.setBandLevel(
-                        b.toShort(),
-                        gainMb.coerceIn(range[0].toInt(), range[1].toInt()).toShort()
-                    )
-                }
-                eq.enabled = toneStageActive && !effectsSuppressed
-            } catch (_: Exception) {}
-        }
-
-        bassBoost?.let { bb ->
-            try {
-                if (bb.strengthSupported) {
-                    val scale = if (onSpeaker) 0.35f else 1f
-                    bb.setStrength((toneLift * 8 * scale).roundToInt().coerceIn(0, 1000).toShort())
-                }
-                bb.enabled = enhanceEnabled && toneLift > 0 && !effectsSuppressed
-            } catch (_: Exception) {}
-        }
-    }
-
-    /** Nearest-band lookup so the legacy Equalizer follows the same curve. */
-    private fun gainAtFrequency(gains: FloatArray, hz: Float): Float {
-        val index = Voicing.EQ_CUTOFFS.indexOfFirst { hz <= it }
-        return gains[if (index < 0) gains.lastIndex else index]
+    private fun applyEqualizer() {
+        val eq = equalizer ?: return
+        try {
+            val tone = tone()
+            // There is no limiter on this path, so every lift has to pay for its own headroom.
+            val headroomDb = Voicing.headroomDb(tone)
+            val range = eq.bandLevelRange           // [min, max] in mB
+            val centers = FloatArray(eq.numberOfBands.toInt()) { eq.getCenterFreq(it.toShort()) / 1000f }
+            Voicing.responseDb(tone, centers).forEachIndexed { band, gainDb ->
+                val gainMb = ((gainDb - headroomDb) * 100).roundToInt()
+                eq.setBandLevel(
+                    band.toShort(),
+                    gainMb.coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                )
+            }
+            eq.enabled = enhanceEnabled && !effectsSuppressed
+        } catch (_: Exception) {}
     }
 
     /**
@@ -750,7 +687,7 @@ class AudioController(private val context: Context) {
         val v = virtualizer ?: return
         try {
             val depth = Voicing.stereoDepth(
-                enhanceEnabled, gamingModeEnabled, preset, toneLift, route,
+                enhanceEnabled, gamingModeEnabled, preset, features, route,
                 hardware.isSpatializerActive
             )
             val strength = (depth * 1000).roundToInt().coerceIn(0, 1000)
@@ -758,7 +695,7 @@ class AudioController(private val context: Context) {
                 v.enabled = false
                 return
             }
-            if (onHeadphones) {
+            if (Voicing.isHeadphoneRoute(route)) {
                 try {
                     v.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_BINAURAL)
                 } catch (_: Exception) {}
@@ -838,9 +775,7 @@ class AudioController(private val context: Context) {
         val device = lastActiveDevice ?: return
         val profileKey = DeviceProfileManager(context)
             .profileKey(device.type, device.productName)
-        val isBt = route == HardwareProfile.Route.BLUETOOTH ||
-            route == HardwareProfile.Route.BLUETOOTH_LE
-        onDeviceChanged?.invoke(profileKey, device.productName.toString(), isBt)
+        onDeviceChanged?.invoke(profileKey, device.productName.toString(), Voicing.isBluetoothRoute(route))
     }
 
     /** Description of the output in use right now, without waiting for it to change. */
@@ -969,6 +904,7 @@ class AudioController(private val context: Context) {
             audioManager.unregisterAudioDeviceCallback(deviceCallback)
         } catch (_: Exception) {}
         hardware.stopThermalMonitoring()
+        hardware.stopVolumeMonitoring()
         releaseEffects()
     }
 }

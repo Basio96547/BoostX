@@ -1,7 +1,10 @@
 package com.example.boostx
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -43,8 +46,8 @@ class HardwareProfile(private val context: Context) {
     companion object {
         /**
          * Peak ceiling at the end of the chain, in dBFS. The software chain's lookahead limiter
-         * holds it exactly; the platform limiter detects RMS rather than peaks, so
-         * [AudioController] sets its threshold a margin below this.
+         * holds it exactly; the platform limiter detects RMS rather than peaks and has its own
+         * threshold, see [PlatformChain].
          */
         const val LIMITER_CEILING_DB = -1f
 
@@ -54,6 +57,9 @@ class HardwareProfile(private val context: Context) {
          * clipping, so the legacy path stays at the old conservative headroom.
          */
         const val UNLIMITED_PATH_MAX_DB = 4f
+
+        /** What a muted stream counts as: below anything the voicing still responds to. */
+        private const val MUTED_DB = 60f
 
         /** Dolby applies its own make-up gain after us — leave room for it. */
         private const val DOLBY_DERATE = 0.6f
@@ -341,6 +347,52 @@ class HardwareProfile(private val context: Context) {
             }
         }
         thermalListener = null
+    }
+
+    // ── Media volume ──────────────────────────────────────────────────────────
+
+    private var volumeReceiver: BroadcastReceiver? = null
+
+    /** How far the media volume is below its maximum on an output of [deviceType], in dB. */
+    @SuppressLint("WrongConstant") // The type always comes from the system's own device list.
+    fun mediaAttenuationDb(deviceType: Int): Float {
+        val stream = AudioManager.STREAM_MUSIC
+        val index = audioManager.getStreamVolume(stream)
+        val max = audioManager.getStreamMaxVolume(stream)
+        if (max <= 0) return 0f
+        val drop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            audioManager.getStreamVolumeDb(stream, max, deviceType) -
+                audioManager.getStreamVolumeDb(stream, index, deviceType)
+        } else {
+            // Android's default media curve falls roughly 50 dB over the whole range.
+            50f * (1 - index.toFloat() / max)
+        }
+        // A muted stream reports minus infinity.
+        return if (drop.isFinite()) drop.coerceIn(0f, MUTED_DB) else MUTED_DB
+    }
+
+    /** [onChanged] fires on the main thread each time the media volume moves a step. */
+    fun startVolumeMonitoring(onChanged: () -> Unit) {
+        if (volumeReceiver != null) return
+        var last = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                if (now == last) return
+                last = now
+                onChanged()
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        volumeReceiver = receiver
+    }
+
+    fun stopVolumeMonitoring() {
+        volumeReceiver?.let { context.unregisterReceiver(it) }
+        volumeReceiver = null
     }
 
     // ── Routing ───────────────────────────────────────────────────────────────

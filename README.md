@@ -8,28 +8,44 @@
 
    <img alt="BoostX Logo" src="docs/assets/logo.png">
 
-BoostX is a minimal yet powerful sound enhancement tool that allows users to boost audio levels beyond system limits with sliders for fine adjustments, and real-time audio device insights.
+BoostX is a minimal yet powerful sound enhancement tool: ready-made sounds that turn on with one tap, tuned from published listening research, with real-time audio device insights.
 </div>
 
 
 ## Features
 
-- Loudness boost using audio processing.
-- A boost slider, plus a volume slider that mirrors the system media volume — the app never
-  changes the volume on its own.
-- Boost slider has two modes, discrete (default) and continuous (gradual) control. 
+- Six ready-made sounds: Best for listening, Signature, Deep bass, Vocals, Cinema and Night.
+  One tap turns one on, a second tap turns it off. There is nothing to tune.
+- One-tap extras: Louder, Bass, Clarity, Space and Low-volume fullness. One that is turned off
+  stays off in every sound.
+- Hold to compare with the original. The sounds are matched in level to a typical song, so
+  the comparison is about the sound and not about which one is louder.
+- A volume slider that mirrors the system media volume — the app never changes the volume on
+  its own.
 - Real-time audio insights displaying output device details.
 - Hardware-aware headroom: the boost ceiling is derived from the SoC tier, the output route
   (wired, USB, Bluetooth, LE Audio, speaker, earpiece) and the live thermal state. The boost
   is applied ahead of the limiter that ends the chain — a lookahead peak limiter in software,
-  and on the platform path an RMS limiter with its threshold set a crest-factor margin below
-  the ceiling.
-- Voicing presets including Ultra, plus a manual balance control. Clarity and depth follow the
-  boost level automatically instead of separate sliders.
+  and on the platform path an RMS limiter with its threshold set low enough for the peaks it
+  does not see.
 - Per-device profiles for Bluetooth outputs, applied by the background service the moment the
   device connects.
 - Stands down automatically when the system Spatial Audio is doing the widening.
 - System-wide processing of every app's playback — YouTube, games, any player — without root.
+
+### What the sounds are based on
+
+- **Bass** — Olive, Welti & McMullin (AES 2013): listeners preferred about 6.6 dB more below
+  105 Hz on loudspeakers, and about 2 dB less than that on headphones.
+- **Low volume** — the ISO 226:2003 equal-loudness contours. The ear loses bass first as music
+  gets quieter; the fullness feature gives back what the contours say went missing.
+- **Compression** — Croghan, Arehart & Kates (2012): a little does music no harm, a lot does.
+  Only Cinema and Night compress in earnest.
+- **The built-in speaker** gets its bass an octave higher, and the lowest notes it cannot play
+  are taken out rather than turned into heat and rattle.
+
+The unit tests play synthetic songs through a model of Android's `DynamicsProcessing` and hold
+every sound to a distortion limit. They check the arithmetic, not a phone's speaker.
 
 ### System-wide capture
 
@@ -87,8 +103,8 @@ For now, the latest APK can be downloaded from [Releases](https://github.com/Aum
 ### Tech Stack & Libraries Used
 
 - Kotlin with Android Views (XML layouts).
-- Android `DynamicsProcessing` (with `LoudnessEnhancer`, `Equalizer` and `BassBoost` as the
-  fallback below API 28) for the platform path, and `AudioPlaybackCapture` with a software DSP
+- Android `DynamicsProcessing` (with `LoudnessEnhancer` and `Equalizer` as the fallback
+  below API 28) for the platform path, and `AudioPlaybackCapture` with a software DSP
   chain for system-wide processing.
 - Material 3 Components for consistent theming.
 

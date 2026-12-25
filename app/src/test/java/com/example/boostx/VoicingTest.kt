@@ -1,62 +1,125 @@
 package com.example.boostx
 
+import com.example.boostx.AudioController.Preset
+import com.example.boostx.HardwareProfile.CodecTier
+import com.example.boostx.HardwareProfile.Route
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The voicing maths both engines share. A preset only sounds the same in capture mode as on
- * the platform chain if these numbers are right in one place, so they are pinned here.
+ * The voicing maths both engines share. A mode only sounds the same in capture mode as on the
+ * platform chain if these numbers are right in one place, so they are pinned here.
  */
 class VoicingTest {
 
-    private val wired = HardwareProfile.Route.WIRED
-    private val speaker = HardwareProfile.Route.SPEAKER
-    private val unknownCodec = HardwareProfile.CodecTier.UNKNOWN
+    private val hz = floatArrayOf(31f, 63f, 100f, 160f, 250f, 500f, 1000f, 2000f, 4000f, 10000f)
+
+    private fun response(
+        preset: Preset = Preset.BALANCED,
+        features: Set<Feature> = Feature.ALL,
+        route: Route = Route.WIRED,
+        codec: CodecTier = CodecTier.UNKNOWN,
+        attenuationDb: Float = 0f,
+        enhance: Boolean = true,
+        at: FloatArray = hz
+    ) = Voicing.responseDb(Voicing.tone(enhance, preset, features, route, codec, attenuationDb), at)
 
     @Test
-    fun `enhancement off means a flat curve whatever the preset and boost`() {
-        for (preset in AudioController.Preset.entries) {
-            val curve = Voicing.eqCurve(false, preset, 100, wired, unknownCodec)
-            assertArrayEquals(FloatArray(Voicing.EQ_CUTOFFS.size), curve, 0f)
+    fun `enhancement off leaves every frequency alone at any volume`() {
+        for (preset in Preset.entries) {
+            for (route in Route.entries) {
+                val flat = response(preset, route = route, attenuationDb = 30f, enhance = false)
+                assertArrayEquals("$preset on $route", FloatArray(hz.size), flat, 0f)
+            }
         }
     }
 
     @Test
-    fun `tone lift follows the boost across the full scale`() {
-        assertEquals(0, Voicing.toneLiftFor(0f))
-        assertEquals(50, Voicing.toneLiftFor(5f))
-        assertEquals(100, Voicing.toneLiftFor(AudioController.MAX_BOOST_PERCENT))
-        assertEquals(100, Voicing.toneLiftFor(40f))
-        assertEquals(0, Voicing.toneLiftFor(-3f))
-    }
-
-    @Test
-    fun `the built-in speaker gets a fraction of the sub and nothing else changes`() {
-        val preset = AudioController.Preset.BASS
-        val onWired = Voicing.eqCurve(true, preset, 80, wired, unknownCodec)
-        val onSpeaker = Voicing.eqCurve(true, preset, 80, speaker, unknownCodec)
-
-        assertTrue(onSpeaker[0] < onWired[0])
-        assertEquals(onWired[0] * 0.35f, onSpeaker[0], 1e-4f)
-        for (band in 1 until Voicing.EQ_CUTOFFS.size) {
-            assertEquals("band $band", onWired[band], onSpeaker[band], 0f)
+    fun `every voicing has the same number of filters`() {
+        for (preset in Preset.entries) for (route in Route.entries) for (on in listOf(true, false)) {
+            val tone = Voicing.tone(on, preset, Feature.ALL, route, CodecTier.UNKNOWN, 10f)
+            assertEquals(Voicing.TONE_FILTERS, tone.size)
         }
     }
 
     @Test
-    fun `a lossy link pulls back only the air lifts`() {
-        val preset = AudioController.Preset.ULTRA
-        val clean = Voicing.eqCurve(true, preset, 100, wired, unknownCodec)
-        val lossy = Voicing.eqCurve(true, preset, 100, wired, HardwareProfile.CodecTier.A2DP_STANDARD)
-        val scale = HardwareProfile.airScaleFor(HardwareProfile.CodecTier.A2DP_STANDARD)
+    fun `the reference mode follows the preferred bass and stays gentle above it`() {
+        val curve = response(Preset.BALANCED)
+        assertTrue("31 Hz: ${curve[0]}", curve[0] in 2.5f..4.6f)
+        for (i in 3 until hz.size) assertTrue("${hz[i]} Hz: ${curve[i]}", curve[i] in -1f..1f)
+    }
 
-        for (band in 0..3) assertEquals("band $band", clean[band], lossy[band], 0f)
-        for (band in 4..5) {
-            val expected = if (clean[band] > 0f) clean[band] * scale else clean[band]
-            assertEquals("band $band", expected, lossy[band], 1e-4f)
-        }
+    @Test
+    fun `each mode does what its name says`() {
+        val bass = Preset.entries.associateWith { response(it, at = floatArrayOf(50f))[0] }
+        val voice = Preset.entries.associateWith { response(it, at = floatArrayOf(1800f))[0] }
+        assertEquals(Preset.BASS, bass.maxByOrNull { it.value }?.key)
+        assertEquals(Preset.VOCAL, voice.maxByOrNull { it.value }?.key)
+        assertEquals(Preset.MOVIE, Preset.entries.maxByOrNull { it.space })
+        assertEquals(Preset.NIGHT, Preset.entries.maxByOrNull { it.density })
+    }
+
+    @Test
+    fun `cancelling a feature removes that part and nothing else`() {
+        val full = response(Preset.ULTRA, attenuationDb = 25f)
+        val noBass = response(Preset.ULTRA, Feature.ALL - Feature.BASS, attenuationDb = 25f)
+        val noClarity = response(Preset.ULTRA, Feature.ALL - Feature.CLARITY, attenuationDb = 25f)
+        val noFullness = response(Preset.ULTRA, Feature.ALL - Feature.FULLNESS, attenuationDb = 25f)
+
+        assertTrue(full[1] - noBass[1] > 3f)
+        assertEquals(full[8], noBass[8], 0.05f)
+        assertTrue(full[8] - noClarity[8] > 1f)
+        assertEquals(full[1], noClarity[1], 0.1f)
+        assertArrayEquals(response(Preset.ULTRA), noFullness, 1e-3f)
+
+        // The extras gone too, what is left of the reference mode is silence about the sound.
+        assertArrayEquals(FloatArray(hz.size), response(Preset.BALANCED, emptySet(), attenuationDb = 25f), 0f)
+    }
+
+    /** ISO 226:2003, 80 against 60 phon, relative to 1 kHz. */
+    @Test
+    fun `low volume adds what the ear loses`() {
+        val at = floatArrayOf(63f, 100f, 160f, 250f, 500f, 1000f, 4000f, 10000f)
+        val loss = floatArrayOf(7.6f, 6.2f, 4.7f, 3.2f, 1.2f, 0f, 0f, 1.4f)
+        // The speaker needs no reference offset, so 20 dB of volume is 20 dB of loudness.
+        val loud = response(route = Route.SPEAKER, at = at)
+        val quiet = response(route = Route.SPEAKER, attenuationDb = 20f, at = at)
+        for (i in at.indices) assertEquals("${at[i]} Hz", loss[i], quiet[i] - loud[i], 0.8f)
+    }
+
+    @Test
+    fun `fullness stops growing and headphones start later`() {
+        assertArrayEquals(response(attenuationDb = 0f), response(attenuationDb = 15f), 1e-3f)
+        assertTrue(response(attenuationDb = 25f)[1] > response(attenuationDb = 15f)[1] + 2f)
+        assertArrayEquals(response(attenuationDb = 40f), response(attenuationDb = 60f), 1e-3f)
+    }
+
+    @Test
+    fun `the built-in speaker is spared the bass it cannot play`() {
+        val onWired = response(Preset.BASS)
+        val onSpeaker = response(Preset.BASS, route = Route.SPEAKER)
+        assertTrue("31 Hz: ${onSpeaker[0]}", onSpeaker[0] < -15f)
+        assertTrue("160 Hz should carry the bass instead", onSpeaker[3] > onWired[3] + 1f)
+        for (i in 6 until hz.size) assertEquals("${hz[i]} Hz", onWired[i], onSpeaker[i], 0.1f)
+    }
+
+    @Test
+    fun `a lossy link pulls back only the air`() {
+        val clean = response(Preset.ULTRA)
+        val lossy = response(Preset.ULTRA, codec = CodecTier.A2DP_STANDARD)
+        for (i in 0..7) assertEquals("${hz[i]} Hz", clean[i], lossy[i], 0.1f)
+        assertTrue(lossy[9] < clean[9] - 0.2f)
+    }
+
+    @Test
+    fun `headroom covers the extra energy and is never negative`() {
+        assertEquals(0f, Voicing.headroomDb(emptyList()), 1e-3f)
+        val cut = listOf(Voicing.Filter(Voicing.Shape.LOW_SHELF, 200f, -6f))
+        assertEquals(0f, Voicing.headroomDb(cut), 0f)
+        val lift = listOf(Voicing.Filter(Voicing.Shape.LOW_SHELF, 105f, 6f))
+        assertTrue(Voicing.headroomDb(lift) in 1f..6f)
     }
 
     @Test
@@ -69,60 +132,49 @@ class VoicingTest {
     }
 
     @Test
+    fun `compression follows the volume down`() {
+        for (band in Voicing.MBC_CUTOFFS.indices) {
+            val loud = Voicing.mbcBand(band, 0.9f)
+            val quiet = Voicing.mbcBand(band, 0.9f, quieterInputDb = 30f)
+            assertEquals(loud.copy(thresholdDb = loud.thresholdDb - 30f), quiet)
+        }
+    }
+
+    @Test
     fun `gaming mode and enhancement off both switch density off`() {
-        val preset = AudioController.Preset.ULTRA
+        val preset = Preset.ULTRA
         assertEquals(preset.density, Voicing.density(true, false, preset), 0f)
         assertEquals(0f, Voicing.density(true, true, preset), 0f)
         assertEquals(0f, Voicing.density(false, false, preset), 0f)
     }
 
-    @Test
-    fun `balance trims only the far channel and never boosts`() {
-        assertEquals(0f, Voicing.balanceTrimDb(0, 0), 0f)
-        assertEquals(0f, Voicing.balanceTrimDb(0, 1), 0f)
-        assertEquals(-Voicing.BALANCE_MAX_CUT_DB, Voicing.balanceTrimDb(100, 0), 1e-4f)
-        assertEquals(0f, Voicing.balanceTrimDb(100, 1), 0f)
-        assertEquals(-Voicing.BALANCE_MAX_CUT_DB / 2f, Voicing.balanceTrimDb(-50, 1), 1e-4f)
-        assertEquals(0f, Voicing.balanceTrimDb(-50, 0), 0f)
-        for (balance in -100..100 step 25) {
-            for (channel in 0..1) assertTrue(Voicing.balanceTrimDb(balance, channel) <= 0f)
-        }
-    }
+    private fun depth(
+        enhance: Boolean = true,
+        gaming: Boolean = false,
+        features: Set<Feature> = Feature.ALL,
+        route: Route = Route.WIRED,
+        spatializer: Boolean = false
+    ) = Voicing.stereoDepth(enhance, gaming, Preset.MOVIE, features, route, spatializer)
 
     @Test
-    fun `headroom is seventy percent of the largest lift and never negative`() {
-        assertEquals(0f, Voicing.eqHeadroomDb(floatArrayOf(-3f, -1f, 0f, -2f, -1f, -4f)), 0f)
-        assertEquals(4.2f, Voicing.eqHeadroomDb(floatArrayOf(6f, 0f, 2f, 0f, 0f, 0f)), 1e-4f)
-    }
-
-    @Test
-    fun `stereo depth is off without enhancement and in gaming mode`() {
-        val preset = AudioController.Preset.MOVIE
-        assertEquals(0f, Voicing.stereoDepth(false, false, preset, 100, wired, false), 0f)
-        assertEquals(0f, Voicing.stereoDepth(true, true, preset, 100, wired, false), 0f)
-        assertTrue(Voicing.stereoDepth(true, false, preset, 100, wired, false) > 0f)
-    }
-
-    @Test
-    fun `stereo depth mixes the boost lift with the preset stage`() {
-        val preset = AudioController.Preset.MOVIE
-        val expected = (0.5f * 0.6f + preset.space * 0.4f)
-        assertEquals(expected, Voicing.stereoDepth(true, false, preset, 50, wired, false), 1e-5f)
+    fun `stereo depth is the mode's own and every off switch works`() {
+        assertEquals(Preset.MOVIE.space, depth(), 0f)
+        assertEquals(0f, depth(enhance = false), 0f)
+        assertEquals(0f, depth(gaming = true), 0f)
+        assertEquals(0f, depth(features = Feature.ALL - Feature.SPACE), 0f)
     }
 
     @Test
     fun `stereo depth is gentler on the speaker and under the system spatializer`() {
-        val preset = AudioController.Preset.MOVIE
-        val headphones = Voicing.stereoDepth(true, false, preset, 100, wired, false)
-        assertEquals(headphones * 0.4f, Voicing.stereoDepth(true, false, preset, 100, speaker, false), 1e-5f)
-        assertEquals(headphones * 0.3f, Voicing.stereoDepth(true, false, preset, 100, wired, true), 1e-5f)
-        assertTrue(Voicing.stereoDepth(true, false, preset, 100, wired, false) <= 1f)
+        assertEquals(depth() * 0.4f, depth(route = Route.SPEAKER), 1e-5f)
+        assertEquals(depth() * 0.3f, depth(spatializer = true), 1e-5f)
     }
 
     @Test
-    fun `legacy boost values are rescaled once`() {
-        assertEquals(5f, AudioController.migrateBoost(50f), 0f)
-        assertEquals(7.5f, AudioController.migrateBoost(7.5f), 0f)
-        assertEquals(AudioController.MAX_BOOST_PERCENT, AudioController.migrateBoost(100f), 0f)
+    fun `whatever boost an older build saved now means on`() {
+        assertEquals(0f, AudioController.migrateBoost(0f), 0f)
+        for (saved in listOf(0.5f, 5f, 10f, 50f, 100f)) {
+            assertEquals(AudioController.BOOST_ON, AudioController.migrateBoost(saved), 0f)
+        }
     }
 }

@@ -29,7 +29,6 @@ import android.text.style.URLSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -43,7 +42,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.boostx.capture.CapturePanel
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -52,34 +50,23 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        /** Half-step resolution on the 0–10 boost scale ≈ 0.15 dB per notch. */
-        private const val GRADUAL_STEP = 0.5f
-
-        private const val KEY_GRADUAL = "gradual_boost"
         private const val KEY_BATTERY_PROMPTED = "battery_prompt_shown"
     }
 
     /** System-wide capture: setup state, the shell commands, and the on/off switch. */
     private val capturePanel = CapturePanel(this)
 
-    private lateinit var boostSlider: Slider
     private lateinit var volumeSlider: Slider
-    private lateinit var balanceSlider: Slider
-    private lateinit var gradualBoostSwitch: MaterialSwitch
     private lateinit var bootStartSwitch: MaterialSwitch
-    private lateinit var enhanceSwitch: MaterialSwitch
     private lateinit var callBoostSwitch: MaterialSwitch
     private lateinit var gamingModeSwitch: MaterialSwitch
     private lateinit var gamingModeText: TextView
     private lateinit var callBoostText: TextView
     private lateinit var bootStartText: TextView
-    private lateinit var boostTextView: TextView
     private lateinit var volumeTextView: TextView
-    private lateinit var balanceLevelTextView: TextView
-    private lateinit var enhanceTitle: TextView
-    private lateinit var enhancePanel: LinearLayout
-    private lateinit var presetGroup: MaterialButtonToggleGroup
-    private lateinit var presetScroll: HorizontalScrollView
+    private lateinit var modeStatus: TextView
+    private lateinit var boostButton: MaterialButton
+    private lateinit var featurePanel: LinearLayout
     private lateinit var outputDeviceTextView: TextView
     private lateinit var serviceStatusView: TextView
     private lateinit var deviceProfileBar: LinearLayout
@@ -88,20 +75,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var compareButton: MaterialButton
     private lateinit var effectsFailedBanner: LinearLayout
     private lateinit var retryEffectsButton: MaterialButton
-    private lateinit var boostCeilingHint: TextView
     private lateinit var hardwareCard: LinearLayout
     private lateinit var hardwareText: TextView
     private lateinit var hardwareNote: TextView
 
-    /** Voicing presets in the same order as the buttons in the toggle group. */
-    private val presetButtons by lazy {
-        listOf(
-            R.id.presetBalanced to AudioController.Preset.BALANCED,
-            R.id.presetVocal to AudioController.Preset.VOCAL,
-            R.id.presetBass to AudioController.Preset.BASS,
-            R.id.presetMovie to AudioController.Preset.MOVIE,
-            R.id.presetNight to AudioController.Preset.NIGHT,
-            R.id.presetUltra to AudioController.Preset.ULTRA
+    private val modeButtons by lazy {
+        mapOf(
+            AudioController.Preset.BALANCED to findViewById<MaterialButton>(R.id.modeBalanced),
+            AudioController.Preset.ULTRA to findViewById(R.id.modeUltra),
+            AudioController.Preset.BASS to findViewById(R.id.modeBass),
+            AudioController.Preset.VOCAL to findViewById(R.id.modeVocal),
+            AudioController.Preset.MOVIE to findViewById(R.id.modeMovie),
+            AudioController.Preset.NIGHT to findViewById(R.id.modeNight)
+        )
+    }
+
+    private val featureButtons by lazy {
+        mapOf(
+            Feature.BASS to findViewById<MaterialButton>(R.id.featureBass),
+            Feature.CLARITY to findViewById(R.id.featureClarity),
+            Feature.SPACE to findViewById(R.id.featureSpace),
+            Feature.FULLNESS to findViewById(R.id.featureFullness)
         )
     }
 
@@ -127,8 +121,6 @@ class MainActivity : AppCompatActivity() {
     // hex literal at every toggle — one source of truth shared with the XML defaults.
     private val colorAccent by lazy { ContextCompat.getColor(this, R.color.neon_yellow) }
     private val colorAccentDim by lazy { ContextCompat.getColor(this, R.color.accent_dim) }
-    private val colorDanger by lazy { ContextCompat.getColor(this, R.color.accent_danger) }
-    private val colorWarning by lazy { ContextCompat.getColor(this, R.color.accent_warning) }
     private val colorInactiveThumb by lazy { ContextCompat.getColor(this, R.color.text_tertiary) }
     private val colorInactiveTrack by lazy { ContextCompat.getColor(this, R.color.surface_outline) }
     private val colorTextActive by lazy { ContextCompat.getColor(this, R.color.white) }
@@ -167,7 +159,6 @@ class MainActivity : AppCompatActivity() {
             // The gain budget moves with the output route and with SoC throttling — keep the
             // readout honest instead of showing a ceiling that is no longer being applied.
             updateHardwareCard()
-            updateBoostUI(boostSlider.value)
         }
     }
 
@@ -187,7 +178,6 @@ class MainActivity : AppCompatActivity() {
             boostService.audioController.describeCurrentDevice()?.let { outputDeviceTextView.text = it }
             showEngineHint()
             updateHardwareCard()
-            updateBoostUI(boostSlider.value)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -206,7 +196,7 @@ class MainActivity : AppCompatActivity() {
 
         checkPermissions()
         bindViews()
-        setupSliders()
+        setupControls()
         loadSavedState()
         // Once per launch at most — not again on every rotation.
         if (savedInstanceState == null) maybePromptBatteryOptimization(onlyOnce = true)
@@ -241,24 +231,17 @@ class MainActivity : AppCompatActivity() {
     // performs the click (and its accessibility event) on ACTION_UP — the hold is layered on top.
     @SuppressLint("ClickableViewAccessibility")
     private fun bindViews() {
-        boostSlider = findViewById(R.id.boostSlider)
         volumeSlider = findViewById(R.id.volumeSlider)
-        balanceSlider = findViewById(R.id.balanceSlider)
-        gradualBoostSwitch = findViewById(R.id.gradualBoostSwitch)
         bootStartSwitch = findViewById(R.id.bootStartSwitch)
-        enhanceSwitch = findViewById(R.id.enhanceSwitch)
         callBoostSwitch = findViewById(R.id.callBoostSwitch)
         gamingModeSwitch = findViewById(R.id.gamingModeSwitch)
         gamingModeText = findViewById(R.id.gamingModeText)
         callBoostText = findViewById(R.id.callBoostText)
         bootStartText = findViewById(R.id.bootStartText)
-        boostTextView = findViewById(R.id.boostLevel)
         volumeTextView = findViewById(R.id.volumeLevel)
-        balanceLevelTextView = findViewById(R.id.balanceLevel)
-        enhanceTitle = findViewById(R.id.enhanceTitle)
-        enhancePanel = findViewById(R.id.enhancePanel)
-        presetGroup = findViewById(R.id.presetGroup)
-        presetScroll = findViewById(R.id.presetScroll)
+        modeStatus = findViewById(R.id.modeStatus)
+        boostButton = findViewById(R.id.boostButton)
+        featurePanel = findViewById(R.id.featurePanel)
         outputDeviceTextView = findViewById(R.id.outputDeviceText)
         serviceStatusView = findViewById(R.id.serviceStatus)
         deviceProfileBar = findViewById(R.id.deviceProfileBar)
@@ -267,7 +250,6 @@ class MainActivity : AppCompatActivity() {
         compareButton = findViewById(R.id.compareButton)
         effectsFailedBanner = findViewById(R.id.effectsFailedBanner)
         retryEffectsButton = findViewById(R.id.retryEffectsButton)
-        boostCeilingHint = findViewById(R.id.boostCeilingHint)
         hardwareCard = findViewById(R.id.hardwareCard)
         hardwareText = findViewById(R.id.hardwareText)
         hardwareNote = findViewById(R.id.hardwareNote)
@@ -282,50 +264,41 @@ class MainActivity : AppCompatActivity() {
 
         compareButton.setOnTouchListener { _, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    audioService?.audioController?.setBypassed(true)
-                    compareButton.text = getString(R.string.compare_active_label)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    audioService?.audioController?.setBypassed(false)
-                    compareButton.text = getString(R.string.compare_button_label)
-                }
+                MotionEvent.ACTION_DOWN -> playOriginal(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> playOriginal(false)
             }
             false
         }
     }
 
-    private fun setupSliders() {
-        val originalProps = mapOf(
-            "valueFrom" to boostSlider.valueFrom,
-            "valueTo" to boostSlider.valueTo,
-            "stepSize" to boostSlider.stepSize,
-            "thumbRadius" to boostSlider.thumbRadius,
-            "thumbHeight" to boostSlider.thumbHeight,
-            "thumbWidth" to boostSlider.thumbWidth,
-            "thumbTintList" to boostSlider.thumbTintList,
-            "trackHeight" to boostSlider.trackHeight,
-            "trackInsideCornerSize" to boostSlider.trackInsideCornerSize,
-            "isTickVisible" to boostSlider.isTickVisible
-        )
+    private fun playOriginal(held: Boolean) {
+        audioService?.setBypassed(held)
+        compareButton.setText(if (held) R.string.compare_active_label else R.string.compare_button_label)
+    }
 
-        gradualBoostSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleGradualBoostSwitch(isChecked, originalProps)
-            if (!syncing) saveBoolean(KEY_GRADUAL, isChecked)
+    private fun setupControls() {
+        // A checkable button has already flipped when its click arrives, so its new state is the
+        // request. The service answers with what is now true, and that is what gets drawn.
+        for ((preset, button) in modeButtons) button.setOnClickListener {
+            audioService?.chooseMode(if (button.isChecked) preset else null)
+            showSoundChoices()
+        }
+        for ((feature, button) in featureButtons) button.setOnClickListener {
+            audioService?.setFeatureEnabled(feature, button.isChecked)
+            showSoundChoices()
+        }
+        boostButton.setOnClickListener {
+            audioService?.setBoostEnabled(boostButton.isChecked)
+            showSoundChoices()
         }
 
         bootStartSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleBootStartSwitch(isChecked)
+            handleAccentSwitch(bootStartSwitch, bootStartText, isChecked)
             if (syncing) return@setOnCheckedChangeListener
             saveBoolean(AudioBoostService.KEY_BOOT_START, isChecked)
             // Start-on-boot is the feature battery optimisation actually breaks, so this is
             // where asking for the exemption makes sense to the user.
             if (isChecked) maybePromptBatteryOptimization(onlyOnce = false)
-        }
-
-        enhanceSwitch.setOnCheckedChangeListener { _, isChecked ->
-            handleEnhanceSwitch(isChecked)
-            if (!syncing) audioService?.setEnhanceEnabled(isChecked)
         }
 
         callBoostSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -337,22 +310,6 @@ class MainActivity : AppCompatActivity() {
             handleAccentSwitch(gamingModeSwitch, gamingModeText, isChecked)
             if (!syncing) audioService?.setGamingModeEnabled(isChecked)
             updateHardwareCard()
-        }
-
-        presetGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked || syncing) return@addOnButtonCheckedListener
-            presetButtons.firstOrNull { it.first == checkedId }?.let { (_, preset) ->
-                audioService?.applyPreset(preset)
-            }
-        }
-
-        // Only a change the user made goes to the service. Values written from saved or
-        // service state just redraw — sending them back is how stale values used to win.
-        boostSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) applyBoost(value) else updateBoostUI(value)
-        }
-        balanceSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) applyBalance(value.toInt()) else updateBalanceUI(value.toInt())
         }
 
         // The volume slider is a remote for the system media volume, nothing more: it reads the
@@ -376,45 +333,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadSavedState() {
         val prefs = getSharedPreferences(AudioBoostService.PREFS, Context.MODE_PRIVATE)
-        val savedBoost = AudioController.migrateBoost(prefs.getFloat(AudioBoostService.KEY_BOOST, 0f))
-        val savedGradual = prefs.getBoolean(KEY_GRADUAL, false)
         val savedBootStart = prefs.getBoolean(AudioBoostService.KEY_BOOT_START, false)
-        val savedBalance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0)
-        val savedEnhance = prefs.getBoolean(AudioBoostService.KEY_ENHANCE, false)
         val savedCallBoost = prefs.getBoolean(AudioBoostService.KEY_CALL_BOOST, false)
         val savedGaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
-        val savedPreset = AudioController.Preset.fromKey(
-            prefs.getString(AudioBoostService.KEY_PRESET, null)
-        )
 
         syncing = true
         try {
-            gradualBoostSwitch.isChecked = savedGradual
-            handleGradualBoostSwitch(savedGradual, emptyMap())
-
             bootStartSwitch.isChecked = savedBootStart
-            handleBootStartSwitch(savedBootStart)
-
-            enhanceSwitch.isChecked = savedEnhance
-            handleEnhanceSwitch(savedEnhance)
+            handleAccentSwitch(bootStartSwitch, bootStartText, savedBootStart)
 
             callBoostSwitch.isChecked = savedCallBoost
             handleAccentSwitch(callBoostSwitch, callBoostText, savedCallBoost)
 
             gamingModeSwitch.isChecked = savedGaming
             handleAccentSwitch(gamingModeSwitch, gamingModeText, savedGaming)
-
-            presetGroup.check(buttonFor(savedPreset))
-            resetPresetScroll()
-
-            boostSlider.value = snapToStep(savedBoost, boostSlider)
-            balanceSlider.value = snapToStep(savedBalance.toFloat(), balanceSlider)
         } finally {
             syncing = false
         }
 
-        updateBoostUI(boostSlider.value)
-        updateBalanceUI(balanceSlider.value.toInt())
+        showSoundChoices()
         syncVolumeFromSystem()
     }
 
@@ -423,47 +360,64 @@ class MainActivity : AppCompatActivity() {
         val ctrl = audioService?.audioController ?: return
         syncing = true
         try {
-            enhanceSwitch.isChecked = ctrl.enhanceEnabled
-            handleEnhanceSwitch(ctrl.enhanceEnabled)
-
             callBoostSwitch.isChecked = ctrl.callBoostEnabled
             handleAccentSwitch(callBoostSwitch, callBoostText, ctrl.callBoostEnabled)
 
             gamingModeSwitch.isChecked = ctrl.gamingModeEnabled
             handleAccentSwitch(gamingModeSwitch, gamingModeText, ctrl.gamingModeEnabled)
-
-            presetGroup.check(buttonFor(ctrl.preset))
-
-            boostSlider.value = snapToStep(ctrl.boostLevel, boostSlider)
-            balanceSlider.value = snapToStep(ctrl.balance.toFloat(), balanceSlider)
         } finally {
             syncing = false
         }
-        updateBoostUI(boostSlider.value)
-        updateBalanceUI(balanceSlider.value.toInt())
+        showSoundChoices()
     }
 
-    private fun buttonFor(preset: AudioController.Preset): Int =
-        presetButtons.firstOrNull { it.second == preset }?.first ?: R.id.presetBalanced
+    /** Draws the mode, feature and boost buttons from the one place their state is kept. */
+    private fun showSoundChoices() {
+        val prefs = getSharedPreferences(AudioBoostService.PREFS, MODE_PRIVATE)
+        val mode = AudioController.Preset.fromKey(prefs.getString(AudioBoostService.KEY_PRESET, null))
+            .takeIf { prefs.getBoolean(AudioBoostService.KEY_ENHANCE, false) }
+        val features = Feature.load(prefs)
 
-    /**
-     * A HorizontalScrollView starts at scroll position zero, which is the *left* edge — the
-     * far end of the list in a right-to-left layout. Left alone it opens showing the last
-     * preset with the first ones scrolled off-screen, so send it back to the start.
-     */
-    private fun resetPresetScroll() {
-        presetScroll.post {
-            presetScroll.fullScroll(
-                if (presetScroll.layoutDirection == View.LAYOUT_DIRECTION_RTL) View.FOCUS_RIGHT
-                else View.FOCUS_LEFT
+        for ((preset, button) in modeButtons) {
+            showChoice(button, preset.labelRes, preset.hintRes, preset == mode, checkedText = R.color.black)
+        }
+        for ((feature, button) in featureButtons) {
+            showChoice(button, feature.labelRes, feature.hintRes, feature in features)
+        }
+        showChoice(
+            boostButton, R.string.boost_label, R.string.boost_hint,
+            prefs.getFloat(AudioBoostService.KEY_BOOST, 0f) > 0f
+        )
+
+        modeStatus.text = if (mode == null) getString(R.string.mode_off_hint)
+        else getString(R.string.mode_on_hint, getString(mode.labelRes))
+
+        // The features are parts of a mode. Without one they stay in place, but inert.
+        featurePanel.alpha = if (mode != null) 1f else 0.35f
+        setPanelEnabled(featurePanel, mode != null)
+    }
+
+    private fun showChoice(
+        button: MaterialButton,
+        label: Int,
+        hint: Int,
+        checked: Boolean,
+        checkedText: Int = R.color.white
+    ) {
+        button.isChecked = checked
+        val text = SpannableStringBuilder(getString(label))
+        text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val hintStart = text.length
+        text.append("\n").append(getString(hint))
+        text.setSpan(RelativeSizeSpan(0.8f), hintStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (!checked) {
+            text.setSpan(
+                ForegroundColorSpan(colorTextInactive), hintStart, text.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
-    }
-
-    private fun snapToStep(value: Float, slider: Slider): Float {
-        val step = slider.stepSize
-        val snapped = if (step > 0) (value / step).roundToInt() * step else value
-        return snapped.coerceIn(slider.valueFrom, slider.valueTo)
+        button.text = text
+        button.setTextColor(ContextCompat.getColor(this, if (checked) checkedText else R.color.white))
     }
 
     override fun onStart() {
@@ -477,6 +431,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The finger may still be down, and its release would arrive after the service is let go.
+        playOriginal(false)
         // Detach before unbinding: the service outlives this activity and must not keep it.
         audioService?.listener = null
         if (isBound) {
@@ -504,21 +460,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         capturePanel.onDestroy()
         super.onDestroy()
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Audio actions — all routed through the bound service
-    // ──────────────────────────────────────────────────────────────────────────
-
-    private fun applyBoost(level: Float) {
-        updateBoostUI(level)
-        // AudioBoostService.savePrefs() is the single owner of last_active_boost.
-        audioService?.applyBoost(level)
-    }
-
-    private fun applyBalance(level: Int) {
-        updateBalanceUI(level)
-        audioService?.applyBalance(level)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -552,33 +493,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The slider is a percentage of *this output's* headroom, so the percentage alone says
-     * nothing about how hard the engine is actually pushing — 100 % into a wired flagship and
-     * 100 % into the built-in speaker are different amounts of gain. Show the dB too.
-     */
-    private fun updateBoostUI(level: Float) {
-        val ceiling = audioService?.audioController?.gainCeilingDb
-        boostTextView.text = if (ceiling != null && ceiling > 0f) {
-            getString(
-                R.string.boost_gain_format,
-                Format.boost(level),
-                Format.db(level / AudioController.MAX_BOOST_PERCENT * ceiling)
-            )
-        } else {
-            Format.boost(level)
-        }
-
-        // Thresholds sit on the 0–10 scale: past 7 is where a busy mix starts working the limiter.
-        boostTextView.setTextColor(
-            when {
-                level > 7f -> colorDanger
-                level > 4f -> colorWarning
-                else -> colorTextInactive
-            }
-        )
-    }
-
-    /**
      * Shows what BoostX detected under the hood and — more usefully — anything currently
      * holding the gain budget down, so a quieter-than-expected boost has a visible reason.
      */
@@ -590,39 +504,13 @@ class MainActivity : AppCompatActivity() {
         val note = ctrl.advisoryNote()
         hardwareNote.text = note ?: ""
         hardwareNote.visibility = if (note != null) View.VISIBLE else View.GONE
-
-        boostCeilingHint.text = getString(
-            R.string.boost_ceiling_dynamic,
-            Format.db(ctrl.gainCeilingDb),
-            ctrl.headroomQualifier()
-        )
     }
 
     private fun updateVolumeUI(level: Int) {
         volumeTextView.text = Format.percent(level)
     }
 
-    private fun updateBalanceUI(level: Int) {
-        balanceLevelTextView.text = when {
-            level == 0 -> getString(R.string.balance_center)
-            level < 0 -> getString(R.string.balance_left_format, Format.percent(-level))
-            else -> getString(R.string.balance_right_format, Format.percent(level))
-        }
-    }
-
-    private fun handleEnhanceSwitch(isChecked: Boolean) {
-        enhanceSwitch.thumbTintList =
-            ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
-        enhanceSwitch.trackTintList =
-            ColorStateList.valueOf(if (isChecked) colorAccentDim else colorInactiveTrack)
-        enhanceTitle.setTextColor(if (isChecked) colorTextActive else colorTextInactive)
-
-        // Controls stay visible when off so the panel does not jump around — just inert.
-        enhancePanel.alpha = if (isChecked) 1f else 0.35f
-        setPanelEnabled(enhancePanel, isChecked)
-    }
-
-    /** Shared on/off styling for the simple accent switches (gaming mode, call boost). */
+    /** Shared on/off styling for the switches (gaming mode, call boost, start on boot). */
     private fun handleAccentSwitch(switch: MaterialSwitch, label: TextView, isChecked: Boolean) {
         switch.thumbTintList =
             ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
@@ -642,12 +530,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showEngineHint() {
         val ctrl = audioService?.audioController ?: return
-        val hint = findViewById<TextView>(R.id.enhanceHint)
-        hint.text = when {
-            ctrl.isDolbyPresent -> getString(R.string.enhance_hint_dolby)
-            !ctrl.supportsAdvancedEngine -> getString(R.string.enhance_hint_legacy)
-            else -> getString(R.string.enhance_hint)
+        val message = when {
+            ctrl.isDolbyPresent -> R.string.enhance_hint_dolby
+            !ctrl.supportsAdvancedEngine -> R.string.enhance_hint_legacy
+            else -> null
         }
+        val hint = findViewById<TextView>(R.id.enhanceHint)
+        hint.visibility = if (message != null) View.VISIBLE else View.GONE
+        if (message != null) hint.setText(message)
     }
 
     private fun setPanelEnabled(view: View, enabled: Boolean) {
@@ -683,63 +573,6 @@ class MainActivity : AppCompatActivity() {
         val message = getString(R.string.profile_saved, output.name)
         deviceProfileText.text = message
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Gradual / Boot switches
-    // ──────────────────────────────────────────────────────────────────────────
-
-    /**
-     * Gradual mode gives half-step resolution on the boost slider. The range itself
-     * stays pinned to the full scale — only the step size and the thumb change.
-     */
-    @Suppress("UNCHECKED_CAST")
-    private fun handleGradualBoostSwitch(isChecked: Boolean, original: Map<String, Any>) {
-        if (isChecked) {
-            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf(colorAccent)
-            gradualBoostSwitch.trackTintList = ColorStateList.valueOf(colorAccentDim)
-            gradualBoostSwitch.setTextColor(colorTextActive)
-
-            boostSlider.stepSize = GRADUAL_STEP
-            boostSlider.thumbRadius = volumeSlider.thumbRadius
-            boostSlider.thumbHeight = volumeSlider.thumbHeight
-            boostSlider.thumbWidth = volumeSlider.thumbWidth
-            boostSlider.thumbTintList = volumeSlider.thumbTintList
-            boostSlider.trackHeight = volumeSlider.trackHeight
-            boostSlider.trackInsideCornerSize = volumeSlider.trackInsideCornerSize
-            boostSlider.isTickVisible = false
-        } else {
-            gradualBoostSwitch.thumbTintList = ColorStateList.valueOf(colorInactiveThumb)
-            gradualBoostSwitch.trackTintList = ColorStateList.valueOf(colorInactiveTrack)
-            gradualBoostSwitch.setTextColor(colorTextInactive)
-
-            if (original.isNotEmpty()) {
-                // Land on a whole step before tightening the step size, or the slider throws.
-                val rounded = boostSlider.value.roundToInt().toFloat()
-                    .coerceIn(boostSlider.valueFrom, boostSlider.valueTo)
-                if (rounded != boostSlider.value) {
-                    boostSlider.value = rounded
-                    // Written programmatically, so the slider's listener will not forward it.
-                    if (!syncing) applyBoost(rounded)
-                }
-                boostSlider.stepSize = original["stepSize"] as Float
-                boostSlider.thumbRadius = original["thumbRadius"] as Int
-                boostSlider.thumbHeight = original["thumbHeight"] as Int
-                boostSlider.thumbWidth = original["thumbWidth"] as Int
-                boostSlider.thumbTintList = original["thumbTintList"] as ColorStateList
-                boostSlider.trackHeight = original["trackHeight"] as Int
-                boostSlider.trackInsideCornerSize = original["trackInsideCornerSize"] as Int
-                boostSlider.isTickVisible = original["isTickVisible"] as Boolean
-            }
-        }
-    }
-
-    private fun handleBootStartSwitch(isChecked: Boolean) {
-        bootStartSwitch.thumbTintList =
-            ColorStateList.valueOf(if (isChecked) colorAccent else colorInactiveThumb)
-        bootStartSwitch.trackTintList =
-            ColorStateList.valueOf(if (isChecked) colorAccentDim else colorInactiveTrack)
-        bootStartText.setTextColor(if (isChecked) colorTextActive else colorTextInactive)
     }
 
     private fun updateOutputDeviceInfoUI() {

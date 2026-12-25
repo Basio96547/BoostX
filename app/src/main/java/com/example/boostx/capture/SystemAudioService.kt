@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import com.example.boostx.AudioBoostService
 import com.example.boostx.AudioController
+import com.example.boostx.Feature
 import com.example.boostx.HardwareProfile
 import com.example.boostx.MainActivity
 import com.example.boostx.R
@@ -56,7 +57,7 @@ import kotlin.math.max
  *     chain does normally; that chain is stood down for the duration. [CaptureIo] owns the two
  *     streams and keeps the copy as close behind the original as the device allows.
  *
- * The chain follows the app live: boost, preset, enhancement, balance, gaming mode, the output
+ * The chain follows the app live: boost, mode, cancelled features, gaming mode, volume, the output
  * device and the thermal state all reach it at the next block.
  *
  * **Staying up.** A session used to end on any one of several ordinary events, silently: one
@@ -163,6 +164,10 @@ class SystemAudioService : Service() {
         @Volatile
         var latencyMs: Int = 0
             private set
+
+        /** Set while the compare button is held — see [PlaybackChain.bypassed]. */
+        @Volatile
+        var bypassed: Boolean = false
 
         /** What to tell the user about a status, or null when there is nothing to explain. */
         fun messageFor(status: Status): Int? = when (status) {
@@ -399,6 +404,7 @@ class SystemAudioService : Service() {
             while (keepRunning) {
                 // Anything the user changed since the last block lands here, at a boundary.
                 pendingSettings.getAndSet(null)?.let { chain.update(it) }
+                chain.bypassed = bypassed
 
                 if (recaptureRequested.getAndSet(false) && hasRecordPermission()) {
                     io!!.reopenRecord(uncapturableUids.toSet())
@@ -656,12 +662,14 @@ class SystemAudioService : Service() {
         prefs().registerOnSharedPreferenceChangeListener(prefsListener)
         audioManager().registerAudioDeviceCallback(deviceCallback, handler)
         hardware().startThermalMonitoring { publishSettings() }
+        hardware().startVolumeMonitoring { publishSettings() }
     }
 
     private fun stopFollowingSettings() {
         prefs().unregisterOnSharedPreferenceChangeListener(prefsListener)
         runCatching { audioManager().unregisterAudioDeviceCallback(deviceCallback) }
         hardware?.stopThermalMonitoring()
+        hardware?.stopVolumeMonitoring()
     }
 
     /** Recomputes the voicing from the saved settings and the current hardware state. */
@@ -681,8 +689,7 @@ class SystemAudioService : Service() {
         val enhance = prefs.getBoolean(AudioBoostService.KEY_ENHANCE, false)
         val gaming = prefs.getBoolean(AudioBoostService.KEY_GAMING_MODE, false)
         val boost = AudioController.migrateBoost(prefs.getFloat(AudioBoostService.KEY_BOOST, 0f))
-            .coerceIn(0f, AudioController.MAX_BOOST_PERCENT)
-        val toneLift = Voicing.toneLiftFor(boost)
+        val features = Feature.load(prefs)
 
         val hardware = hardware()
         val device = hardware.activeOutputDevice()
@@ -701,12 +708,16 @@ class SystemAudioService : Service() {
         )
 
         return PlaybackChain.Settings(
-            curve = Voicing.eqCurve(enhance, preset, toneLift, route, codec),
+            // The volume shapes the tone only. Unlike the platform chain this one works on the
+            // signal before the volume is applied, so thresholds and headroom stay as they are.
+            tone = Voicing.tone(
+                enhance, preset, features, route, codec,
+                attenuationDb = device?.let { hardware.mediaAttenuationDb(it.type) } ?: 0f
+            ),
             density = Voicing.density(enhance, gaming, preset),
             gainDb = boost / AudioController.MAX_BOOST_PERCENT * ceiling,
-            balance = prefs.getInt(AudioBoostService.KEY_BALANCE, 0),
             stereoDepth = Voicing.stereoDepth(
-                enhance, gaming, preset, toneLift, route, hardware.isSpatializerActive
+                enhance, gaming, preset, features, route, hardware.isSpatializerActive
             )
         )
     }

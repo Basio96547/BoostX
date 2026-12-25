@@ -3,7 +3,6 @@ package com.example.boostx.capture
 import com.example.boostx.HardwareProfile
 import com.example.boostx.Voicing
 import kotlin.math.pow
-import kotlin.math.sqrt
 
 /**
  * BoostX's voicing, reimplemented in software so it can run *inside* the captured stream.
@@ -17,7 +16,7 @@ import kotlin.math.sqrt
  *
  * Everything that shapes the sound comes from [Voicing], the code the platform chain uses too,
  * and the staging matches it: headroom cut → tone → multiband density → stereo depth → make-up
- * gain and balance → the limiter last, so nothing above it can undo the ceiling.
+ * gain → the limiter last, so nothing above it can undo the ceiling.
  *
  * Interleaved stereo float throughout, at whatever rate the capture is running — 48 kHz on both
  * target devices. Never resampled: playback is full-band music and video.
@@ -31,25 +30,29 @@ internal class PlaybackChain(
 ) {
     /** One complete set of voicing parameters, built off the audio thread and handed over whole. */
     class Settings(
-        val curve: FloatArray,
+        val tone: List<Voicing.Filter>,
         val density: Float,
         val gainDb: Float,
-        val balance: Int,
         val stereoDepth: Float = 0f
     )
 
     private companion object {
-        val EDGES = Voicing.EQ_CUTOFFS
-
         fun dbToLinear(db: Float): Float = 10f.pow(db / 20f)
     }
 
-    /** Per-band tone in dB, one entry per [Voicing.EQ_CUTOFFS] band. */
-    var curve: FloatArray = FloatArray(EDGES.size)
+    /** The mode's tone, always [Voicing.TONE_FILTERS] filters — see [Voicing.tone]. */
+    var tone: List<Voicing.Filter> = emptyList()
         set(value) {
-            field = value.copyOf(EDGES.size)
-            updateFilters()
+            if (value == field) return
+            field = value
+            headroomDb = Voicing.headroomDb(value)
+            value.forEachIndexed { i, filter ->
+                val target = Biquad.of(filter, sampleRate)
+                for (channel in 0 until channels) filters[channel][i].copyCoefficientsFrom(target)
+            }
         }
+
+    private var headroomDb = 0f
 
     /** Multiband density, 0 (off) to 1 — see [Voicing.density]. */
     var density: Float = 0f
@@ -61,9 +64,6 @@ internal class PlaybackChain(
     /** Make-up gain in dB, already clamped to the route's budget by the caller. */
     var gainDb: Float = 0f
 
-    /** −100 (hard left) … 0 … 100 (hard right). */
-    var balance: Int = 0
-
     /** Stereo depth, 0 (off) to 1 — see [Voicing.stereoDepth]. */
     var stereoDepth: Float
         get() = widener.depth
@@ -71,21 +71,34 @@ internal class PlaybackChain(
             widener.depth = value
         }
 
-    /**
-     * One filter bank per channel. The outer bands are shelves and the inner four are bells
-     * centred on the geometric mean of their edges — geometric because hearing is logarithmic in
-     * frequency, so the arithmetic midpoint of 3200 and 8000 would sit noticeably high in the
-     * band it is meant to cover.
-     */
-    private val filters = Array(channels) { Array(EDGES.size) { band -> filterFor(band, 0f) } }
+    /** One filter bank per channel; every filter starts as an identity. */
+    private val filters = Array(channels) {
+        Array(Voicing.TONE_FILTERS) { Biquad.peaking(1000f, 0f, sampleRate) }
+    }
 
     private val compressor = MultibandCompressor(sampleRate, channels)
     private val widener = StereoWidener(sampleRate, channels)
     private val limiter = LookaheadLimiter(sampleRate, channels, HardwareProfile.LIMITER_CEILING_DB)
 
+    /**
+     * True while the compare button is held: the original comes out instead, sample for sample.
+     * The chain keeps running underneath, so letting go returns to it mid-song.
+     */
+    var bypassed: Boolean = false
+
+    /** The input, held back exactly as long as the limiter holds back the processed sound. */
+    private val originalDelay = FloatArray(limiter.lookaheadFrames * channels)
+    private var originalDelayIndex = 0
+
+    /** One block of the original, lined up with the processed one. */
+    private var original = FloatArray(0)
+
+    /** Share of the processed sound in the output as last applied; ramps like the gains. */
+    private var appliedWet = 1f
+
     /** The gains as last applied; each block ramps from these to the current targets. */
     private var appliedPreGain = 1f
-    private val appliedOutGain = FloatArray(channels) { 1f }
+    private var appliedOutGain = 1f
 
     /** False until the first block, which starts at its targets instead of ramping into them. */
     private var primed = false
@@ -94,24 +107,10 @@ internal class PlaybackChain(
     val latencyFrames: Int get() = limiter.lookaheadFrames
 
     fun update(settings: Settings) {
-        curve = settings.curve
+        tone = settings.tone
         density = settings.density
         gainDb = settings.gainDb
-        balance = settings.balance
         stereoDepth = settings.stereoDepth
-    }
-
-    private fun filterFor(band: Int, gain: Float): Biquad = when (band) {
-        0 -> Biquad.lowShelf(EDGES[0], gain, sampleRate)
-        EDGES.lastIndex -> Biquad.highShelf(EDGES[band - 1], gain, sampleRate)
-        else -> Biquad.peaking(sqrt(EDGES[band - 1] * EDGES[band]), gain, sampleRate, q = 1.1f)
-    }
-
-    private fun updateFilters() {
-        for (band in EDGES.indices) {
-            val target = filterFor(band, curve[band])
-            for (channel in 0 until channels) filters[channel][band].copyCoefficientsFrom(target)
-        }
     }
 
     fun reset() {
@@ -119,12 +118,10 @@ internal class PlaybackChain(
         compressor.reset()
         widener.reset()
         limiter.reset()
+        originalDelay.fill(0f)
+        originalDelayIndex = 0
         primed = false
     }
-
-    /** Make-up gain, half the headroom back, and the balance trim, for one channel. */
-    private fun outGainFor(channel: Int, headroomDb: Float): Float =
-        dbToLinear(gainDb + headroomDb * 0.5f + Voicing.balanceTrimDb(balance, channel))
 
     /**
      * Processes [frames] interleaved frames in place.
@@ -136,13 +133,17 @@ internal class PlaybackChain(
     fun process(buffer: FloatArray, frames: Int) {
         if (frames <= 0) return
 
-        val headroomDb = Voicing.eqHeadroomDb(curve)
         val preGain = dbToLinear(-headroomDb)
+        val outGain = dbToLinear(gainDb)
+        val wet = if (bypassed) 0f else 1f
         if (!primed) {
+            appliedWet = wet
             appliedPreGain = preGain
-            for (channel in 0 until channels) appliedOutGain[channel] = outGainFor(channel, headroomDb)
+            appliedOutGain = outGain
             primed = true
         }
+
+        keepOriginal(buffer, frames * channels)
 
         // Tone, with the headroom cut ramped in.
         val preStep = (preGain - appliedPreGain) / frames
@@ -161,18 +162,35 @@ internal class PlaybackChain(
         if (compressor.active) compressor.process(buffer, frames)
         widener.process(buffer, frames)
 
-        // Make-up gain and balance, ramped per channel.
-        for (channel in 0 until channels) {
-            val target = outGainFor(channel, headroomDb)
-            val step = (target - appliedOutGain[channel]) / frames
-            var gain = appliedOutGain[channel]
-            for (frame in 0 until frames) {
-                gain += step
-                buffer[frame * channels + channel] *= gain
-            }
-            appliedOutGain[channel] = target
+        val outStep = (outGain - appliedOutGain) / frames
+        var out = appliedOutGain
+        for (frame in 0 until frames) {
+            out += outStep
+            for (channel in 0 until channels) buffer[frame * channels + channel] *= out
         }
+        appliedOutGain = outGain
 
         limiter.process(buffer, frames)
+
+        if (wet == 1f && appliedWet == 1f) return
+        val wetStep = (wet - appliedWet) / frames
+        var share = appliedWet
+        for (frame in 0 until frames) {
+            share += wetStep
+            for (i in frame * channels until (frame + 1) * channels) {
+                buffer[i] = original[i] + (buffer[i] - original[i]) * share
+            }
+        }
+        appliedWet = wet
+    }
+
+    /** Runs whether or not it is needed, so the original is there the moment compare is pressed. */
+    private fun keepOriginal(buffer: FloatArray, samples: Int) {
+        if (original.size < samples) original = FloatArray(samples)
+        for (i in 0 until samples) {
+            original[i] = originalDelay[originalDelayIndex]
+            originalDelay[originalDelayIndex] = buffer[i]
+            originalDelayIndex = (originalDelayIndex + 1) % originalDelay.size
+        }
     }
 }
