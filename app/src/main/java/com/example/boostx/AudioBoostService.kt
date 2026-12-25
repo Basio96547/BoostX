@@ -7,13 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -104,23 +101,10 @@ class AudioBoostService : Service() {
         const val KEY_BOOST = "boost_value"
         const val KEY_PRESET = "preset_key"
         const val KEY_ENHANCE = "enhance_enabled"
-        const val KEY_BALANCE = "balance_value"
         const val KEY_CALL_BOOST = "call_boost_enabled"
         const val KEY_GAMING_MODE = "gaming_mode_enabled"
-        const val KEY_LAST_ACTIVE_BOOST = "last_active_boost"
         const val KEY_BOOT_START = "boot_start"
-
-        /** Debounce window for UI-driven writes (notification refresh, slider-tick prefs). */
-        private const val PERSIST_DEBOUNCE_MS = 400L
     }
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var pendingEditor: SharedPreferences.Editor? = null
-    private val flushPendingEditsRunnable = Runnable {
-        pendingEditor?.apply()
-        pendingEditor = null
-    }
-    private val notificationUpdateRunnable = Runnable { updateNotification() }
 
     override fun onCreate() {
         super.onCreate()
@@ -204,11 +188,11 @@ class AudioBoostService : Service() {
         audioController.applyPreset(
             AudioController.Preset.fromKey(savedPrefs.getString(KEY_PRESET, null))
         )
-        audioController.applyBalance(savedPrefs.getInt(KEY_BALANCE, 0))
+        audioController.setFeatures(Feature.load(savedPrefs))
         audioController.setCallBoostEnabled(savedPrefs.getBoolean(KEY_CALL_BOOST, false))
         audioController.setGamingModeEnabled(savedPrefs.getBoolean(KEY_GAMING_MODE, false))
         audioController.applyBoost(requestedBoost)
-        // applyBoost() migrates the legacy 0–100 scale and clamps — read the real value back.
+        // applyBoost() settles any stored value on today's level — read the real one back.
         boostLevel = audioController.boostLevel
 
         restored = true
@@ -226,30 +210,33 @@ class AudioBoostService : Service() {
 
     // ── Settings, driven by the UI ────────────────────────────────────────────
 
-    fun applyBoost(level: Float) {
-        audioController.applyBoost(level)
+    fun setBoostEnabled(enabled: Boolean) {
+        audioController.applyBoost(if (enabled) AudioController.BOOST_ON else 0f)
         // A boost the user just asked for is the one moment a playback kick is wanted.
         audioController.kickPlaybackIfNeeded()
         boostLevel = audioController.boostLevel
-        scheduleNotificationUpdate()
+        updateNotification()
         savePrefs()
     }
 
-    fun applyPreset(preset: AudioController.Preset) {
-        audioController.applyPreset(preset)
-        prefs().edit { putString(KEY_PRESET, preset.key) }
+    /**
+     * Plays through [preset], or through none when null. A newly chosen mode comes complete:
+     * parts cancelled in the previous one come back, or "Bass" could be picked and change nothing.
+     */
+    fun chooseMode(preset: AudioController.Preset?) {
+        if (preset != null) {
+            audioController.setFeatures(Feature.ALL)
+            audioController.applyPreset(preset)
+        }
+        audioController.setEnhanceEnabled(preset != null)
+        savePrefs()
         updateNotification()
     }
 
-    fun setEnhanceEnabled(enabled: Boolean) {
-        audioController.setEnhanceEnabled(enabled)
-        prefs().edit { putBoolean(KEY_ENHANCE, enabled) }
-        updateNotification()
-    }
-
-    fun applyBalance(value: Int) {
-        audioController.applyBalance(value)
-        putDebounced { putInt(KEY_BALANCE, value) }
+    fun setFeatureEnabled(feature: Feature, enabled: Boolean) {
+        val features = audioController.features
+        audioController.setFeatures(if (enabled) features + feature else features - feature)
+        savePrefs()
     }
 
     fun setCallBoostEnabled(enabled: Boolean) {
@@ -284,7 +271,8 @@ class AudioBoostService : Service() {
             DeviceProfileManager.Profile(
                 boostLevel = audioController.boostLevel,
                 preset = audioController.preset,
-                enhance = audioController.enhanceEnabled
+                enhance = audioController.enhanceEnabled,
+                features = audioController.features
             )
         )
         return true
@@ -296,15 +284,12 @@ class AudioBoostService : Service() {
 
         audioController.setEnhanceEnabled(profile.enhance)
         audioController.applyPreset(profile.preset)
+        audioController.setFeatures(profile.features)
         audioController.applyBoost(profile.boostLevel)
         boostLevel = audioController.boostLevel
 
         // Persisted like any other change, so the tile, a restart and the capture chain all see
         // the voicing that is actually playing.
-        prefs().edit {
-            putBoolean(KEY_ENHANCE, profile.enhance)
-            putString(KEY_PRESET, profile.preset.key)
-        }
         savePrefs()
         updateNotification()
         listener?.onSettingsChanged()
@@ -317,25 +302,14 @@ class AudioBoostService : Service() {
 
     private fun prefs() = getSharedPreferences(PREFS, MODE_PRIVATE)
 
+    /** The sound as the engine now plays it — the activity, the tile and the capture read it here. */
     private fun savePrefs() {
         prefs().edit {
             putFloat(KEY_BOOST, boostLevel)
-            // Single owner for this key: QuickBoostTileService's "last non-zero boost" memory.
-            if (boostLevel > 0f) putFloat(KEY_LAST_ACTIVE_BOOST, boostLevel)
+            putBoolean(KEY_ENHANCE, audioController.enhanceEnabled)
+            putString(KEY_PRESET, audioController.preset.key)
+            for (feature in Feature.entries) putBoolean(feature.key, feature in audioController.features)
         }
-    }
-
-    /** Batches rapid slider-driven pref writes (balance) into one delayed commit. */
-    private fun putDebounced(edit: SharedPreferences.Editor.() -> Unit) {
-        val editor = pendingEditor ?: prefs().edit().also { pendingEditor = it }
-        editor.edit()
-        handler.removeCallbacks(flushPendingEditsRunnable)
-        handler.postDelayed(flushPendingEditsRunnable, PERSIST_DEBOUNCE_MS)
-    }
-
-    private fun scheduleNotificationUpdate() {
-        handler.removeCallbacks(notificationUpdateRunnable)
-        handler.postDelayed(notificationUpdateRunnable, PERSIST_DEBOUNCE_MS)
     }
 
     /**
@@ -382,10 +356,9 @@ class AudioBoostService : Service() {
         val boostText = when {
             boostLevel > 0f && audioController.enhanceEnabled -> getString(
                 R.string.service_boost_and_enhance,
-                Format.boost(boostLevel),
                 getString(audioController.preset.labelRes)
             )
-            boostLevel > 0f -> getString(R.string.service_boost_active, Format.boost(boostLevel))
+            boostLevel > 0f -> getString(R.string.service_boost_active)
             audioController.enhanceEnabled -> getString(
                 R.string.service_enhance_only,
                 getString(audioController.preset.labelRes)
@@ -428,10 +401,6 @@ class AudioBoostService : Service() {
     override fun onDestroy() {
         isActive = false
         listener = null
-        // Flush anything still debounced rather than lose the last slider position.
-        handler.removeCallbacksAndMessages(null)
-        pendingEditor?.apply()
-        pendingEditor = null
         audioController.release()
         super.onDestroy()
     }

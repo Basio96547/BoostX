@@ -12,6 +12,8 @@
     <color name="surface">#13161D</color>
     <color name="surface_elevated">#191D26</color>
     <color name="surface_outline">#252B35</color>
+    <!-- حدود الأزرار غير المفعّلة: أفتح من حدود البطاقة ليُقرأ المستطيل زرًّا -->
+    <color name="choice_outline">#5C6470</color>
 
     <!-- درجات النص — رمادية بميل بارد خفيف يربطها بلون الأسطح بدل رمادي محايد -->
     <color name="text_secondary">#9BA3AC</color>

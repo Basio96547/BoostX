@@ -33,16 +33,7 @@ object Format {
     /** Isolates a run of unknown direction, detecting which way it actually reads. */
     fun auto(value: String): String = bidi.unicodeWrap(value)
 
-    fun percent(value: Float): String = ltr(String.format(Locale.US, "%.1f%%", value))
-
     fun percent(value: Int): String = ltr(String.format(Locale.US, "%d%%", value))
-
-    /**
-     * The boost as a share of this output's headroom. The engine works on a 0–10 scale, and
-     * printing that number with a percent sign put "10.0%" on screen at full boost.
-     */
-    fun boost(level: Float): String =
-        percent((level / AudioController.MAX_BOOST_PERCENT * 100f).roundToInt())
 
     /** Signed, because a gain of zero and a cut of zero should not look the same. */
     fun db(value: Float): String = ltr(String.format(Locale.US, "%+.1f dB", value))

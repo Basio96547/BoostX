@@ -1,7 +1,9 @@
 package com.example.boostx.capture
 
+import com.example.boostx.Voicing
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -48,7 +50,24 @@ internal class Biquad(
         return y
     }
 
+    /** Gain at [hz] in dB — what the platform chain needs to copy this filter. */
+    fun magnitudeDb(hz: Float, sampleRate: Int): Float {
+        val w = 2.0 * PI * hz / sampleRate
+        fun power(c0: Double, c1: Double, c2: Double) =
+            c0 * c0 + c1 * c1 + c2 * c2 + 2 * (c0 * c1 + c1 * c2) * cos(w) + 2 * c0 * c2 * cos(2 * w)
+        val top = power(b0.toDouble(), b1.toDouble(), b2.toDouble())
+        val bottom = power(1.0, a1.toDouble(), a2.toDouble())
+        return (10 * log10(maxOf(top, 1e-20) / bottom)).toFloat()
+    }
+
     companion object {
+        fun of(filter: Voicing.Filter, sampleRate: Int): Biquad = when (filter.shape) {
+            Voicing.Shape.LOW_SHELF -> lowShelf(filter.hz, filter.gainDb, sampleRate)
+            Voicing.Shape.BELL -> peaking(filter.hz, filter.gainDb, sampleRate, filter.q)
+            Voicing.Shape.HIGH_SHELF -> highShelf(filter.hz, filter.gainDb, sampleRate)
+            Voicing.Shape.LOW_CUT -> highPass(filter.hz, sampleRate, filter.q)
+        }
+
         /** Q of a Butterworth section — two in series make a Linkwitz-Riley crossover. */
         const val BUTTERWORTH_Q = 0.70710677f
 

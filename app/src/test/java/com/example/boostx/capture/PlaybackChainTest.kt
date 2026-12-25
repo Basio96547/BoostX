@@ -47,7 +47,7 @@ class PlaybackChainTest {
     }
 
     /**
-     * A flat curve at unity gain has to be *bit* transparent, not merely close — allowing for
+     * No tone at unity gain has to be *bit* transparent, not merely close — allowing for
      * the limiter's lookahead delay, which is the chain's only latency.
      *
      * Every shelf and bell collapses to a coefficient-for-coefficient identity at 0 dB, so any
@@ -55,7 +55,7 @@ class PlaybackChainTest {
      * claiming to be off is the kind of bug people describe as "it just sounds worse".
      */
     @Test
-    fun `flat curve at unity gain is transparent`() {
+    fun `no tone at unity gain is transparent`() {
         val chain = PlaybackChain(RATE, CHANNELS)
         val input = stereo(4800, tone(440.0), tone(660.0))
         val output = input.copyOf()
@@ -131,49 +131,44 @@ class PlaybackChainTest {
         assertEquals("right/left ratio", 0.5f, right / left, 0.01f)
     }
 
-    @Test
-    fun `balance attenuates the far channel only`() {
-        val chain = PlaybackChain(RATE, CHANNELS).apply { balance = 100 }
-        val buffer = stereo(4800, tone(440.0), tone(440.0))
-        val reference = rms(channel(buffer, 0))
-
-        chain.process(buffer, 4800)
-
-        val left = rms(channel(buffer, 0), from = 480)
-        val right = rms(channel(buffer, 1), from = 480)
-        // Hard right: the right channel is untouched, the left is down by the full 30 dB.
-        assertEquals(reference, right, 0.005f)
-        val cutDb = 20f * log10(left / reference)
-        assertEquals(-30f, cutDb, 1.5f)
-    }
-
     /**
-     * A lifted curve buys its headroom first, exactly as the platform chain does: the input is
-     * cut by 70 % of the largest lift and half of that comes back with the make-up gain. So the
-     * *tilt* is the preset's, and the untouched top sits at the net headroom, slightly below unity.
+     * The headroom comes out ahead of the tone stage and stays out, exactly as on the platform
+     * chain. So the *tilt* is the mode's, and the untouched top sits below unity by that much.
      */
     @Test
-    fun `bass lift tilts the response with the platform's headroom staging`() {
-        val curve = floatArrayOf(6f, 0f, 0f, 0f, 0f, 0f)
+    fun `bass lift tilts the response and pays for its headroom`() {
+        val shelf = listOf(Voicing.Filter(Voicing.Shape.LOW_SHELF, 200f, 6f))
+        fun gainDb(hz: Double): Float {
+            val input = stereo(24000, tone(hz), tone(hz))
+            val output = input.copyOf()
+            PlaybackChain(RATE, CHANNELS).apply { tone = shelf }.process(output, 24000)
+            return 20f * log10(rms(channel(output, 0), 4800) / rms(channel(input, 0), 4800))
+        }
 
-        val lowIn = stereo(24000, tone(60.0), tone(60.0))
-        val low = lowIn.copyOf()
-        PlaybackChain(RATE, CHANNELS).apply { this.curve = curve }.process(low, 24000)
+        assertEquals("40 Hz over 4 kHz should be the shelf", 6f, gainDb(40.0) - gainDb(4000.0), 0.5f)
+        assertEquals("4 kHz carries only the headroom", -Voicing.headroomDb(shelf), gainDb(4000.0), 0.2f)
+    }
 
-        val highIn = stereo(24000, tone(4000.0), tone(4000.0))
-        val high = highIn.copyOf()
-        PlaybackChain(RATE, CHANNELS).apply { this.curve = curve }.process(high, 24000)
-
-        val lowGainDb = 20f * log10(rms(channel(low, 0), 4800) / rms(channel(lowIn, 0), 4800))
-        val highGainDb = 20f * log10(rms(channel(high, 0), 4800) / rms(channel(highIn, 0), 4800))
-
-        assertEquals("60 Hz over 4 kHz should be the shelf", 6f, lowGainDb - highGainDb, 1f)
-        val netHeadroomDb = -Voicing.eqHeadroomDb(curve) * 0.5f
-        assertEquals("4 kHz carries only the net headroom", netHeadroomDb, highGainDb, 0.5f)
+    /** The platform chain is given [Biquad.magnitudeDb], so it has to be what the filter does. */
+    @Test
+    fun `a filter's stated response is what it plays`() {
+        val filters = listOf(
+            Voicing.Filter(Voicing.Shape.LOW_SHELF, 105f, 7f),
+            Voicing.Filter(Voicing.Shape.BELL, 3200f, -4f, q = 0.8f),
+            Voicing.Filter(Voicing.Shape.HIGH_SHELF, 9000f, 3f),
+            Voicing.Filter(Voicing.Shape.LOW_CUT, 75f, q = Biquad.BUTTERWORTH_Q)
+        )
+        for (filter in filters) for (hz in listOf(50.0, 105.0, 1000.0, 3200.0, 12000.0)) {
+            val biquad = Biquad.of(filter, RATE)
+            val input = FloatArray(48000) { tone(hz)(it) }
+            val output = FloatArray(input.size) { biquad.process(input[it]) }
+            val played = 20f * log10(rms(output, 24000) / rms(input, 24000))
+            assertEquals("$filter at $hz Hz", played, biquad.magnitudeDb(hz.toFloat(), RATE), 0.05f)
+        }
     }
 
     /**
-     * Settings change while audio plays — every slider move in capture mode lands here. A gain
+     * Settings change while audio plays — every button in capture mode lands here. A gain
      * that stepped on one sample would be a click; it has to glide across the block instead.
      */
     @Test
@@ -203,21 +198,21 @@ class PlaybackChainTest {
         val chain = PlaybackChain(RATE, CHANNELS)
         chain.update(
             PlaybackChain.Settings(
-                curve = FloatArray(Voicing.EQ_CUTOFFS.size),
+                tone = listOf(Voicing.Filter(Voicing.Shape.LOW_CUT, 2000f, q = Biquad.BUTTERWORTH_Q)),
                 density = 0f,
-                gainDb = 6f,
-                balance = 100
+                gainDb = 6f
             )
         )
-        val buffer = stereo(4800, tone(440.0, 0.1), tone(440.0, 0.1))
-        val reference = rms(channel(buffer, 0))
+        fun gain(hz: Double): Float {
+            val buffer = stereo(4800, tone(hz, 0.1), tone(hz, 0.1))
+            val reference = rms(channel(buffer, 0))
+            chain.reset()
+            chain.process(buffer, 4800)
+            return 20f * log10(rms(channel(buffer, 0), from = 960) / reference)
+        }
 
-        chain.process(buffer, 4800)
-
-        val left = rms(channel(buffer, 0), from = 480)
-        val right = rms(channel(buffer, 1), from = 480)
-        assertEquals("right gets the +6 dB", reference * 2f, right, 0.005f)
-        assertEquals("left gets +6 dB and the full balance cut", -24f, 20f * log10(left / reference), 1.5f)
+        assertEquals("above the filter only the gain is left", 6f, gain(12000.0), 0.3f)
+        assertTrue("the filter should take 440 Hz out", gain(440.0) < -15f)
     }
 
     @Test
