@@ -219,15 +219,9 @@ class AudioBoostService : Service() {
         savePrefs()
     }
 
-    /**
-     * Plays through [preset], or through none when null. A newly chosen mode comes complete:
-     * parts cancelled in the previous one come back, or "Bass" could be picked and change nothing.
-     */
+    /** Plays through [preset], or through none when null. Cancelled features stay cancelled. */
     fun chooseMode(preset: AudioController.Preset?) {
-        if (preset != null) {
-            audioController.setFeatures(Feature.ALL)
-            audioController.applyPreset(preset)
-        }
+        if (preset != null) audioController.applyPreset(preset)
         audioController.setEnhanceEnabled(preset != null)
         savePrefs()
         updateNotification()
@@ -237,6 +231,12 @@ class AudioBoostService : Service() {
         val features = audioController.features
         audioController.setFeatures(if (enabled) features + feature else features - feature)
         savePrefs()
+    }
+
+    /** Hold to compare. Reaches both engines, because either one may be the one playing. */
+    fun setBypassed(enabled: Boolean) {
+        audioController.setBypassed(enabled)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) SystemAudioService.bypassed = enabled
     }
 
     fun setCallBoostEnabled(enabled: Boolean) {

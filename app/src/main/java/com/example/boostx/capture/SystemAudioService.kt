@@ -165,6 +165,10 @@ class SystemAudioService : Service() {
         var latencyMs: Int = 0
             private set
 
+        /** Set while the compare button is held — see [PlaybackChain.bypassed]. */
+        @Volatile
+        var bypassed: Boolean = false
+
         /** What to tell the user about a status, or null when there is nothing to explain. */
         fun messageFor(status: Status): Int? = when (status) {
             Status.NEEDS_SETUP -> R.string.capture_needs_setup
@@ -400,6 +404,7 @@ class SystemAudioService : Service() {
             while (keepRunning) {
                 // Anything the user changed since the last block lands here, at a boundary.
                 pendingSettings.getAndSet(null)?.let { chain.update(it) }
+                chain.bypassed = bypassed
 
                 if (recaptureRequested.getAndSet(false) && hasRecordPermission()) {
                     io!!.reopenRecord(uncapturableUids.toSet())

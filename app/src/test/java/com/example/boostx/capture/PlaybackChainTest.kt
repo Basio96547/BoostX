@@ -215,6 +215,69 @@ class PlaybackChainTest {
         assertTrue("the filter should take 440 Hz out", gain(440.0) < -15f)
     }
 
+    /** Every stage at work, as in a boosted mode. */
+    private fun everythingOn() = PlaybackChain.Settings(
+        tone = listOf(Voicing.Filter(Voicing.Shape.LOW_SHELF, 105f, 7.5f)),
+        density = 0.9f,
+        gainDb = 8f,
+        stereoDepth = 0.6f
+    )
+
+    /** Plays [input] block by block, with the compare button held during [held]. */
+    private fun play(input: FloatArray, block: Int, held: IntRange = IntRange.EMPTY): FloatArray {
+        val chain = PlaybackChain(RATE, CHANNELS).apply { update(everythingOn()) }
+        val output = FloatArray(input.size)
+        for (n in 0 until input.size / (block * CHANNELS)) {
+            val from = n * block * CHANNELS
+            val buffer = input.copyOfRange(from, from + block * CHANNELS)
+            chain.bypassed = n in held
+            chain.process(buffer, block)
+            buffer.copyInto(output, from)
+        }
+        return output
+    }
+
+    /**
+     * Holding compare has to give the original itself — full-scale peaks included, which the
+     * limiter would otherwise shave — and letting go has to land where the sound would have been.
+     */
+    @Test
+    fun `compare plays the original and then the same processed sound`() {
+        val block = 256
+        val input = stereo(block * 60, tone(80.0, 1.0), tone(1200.0, 0.7))
+        val delay = PlaybackChain(RATE, CHANNELS).latencyFrames * CHANNELS
+
+        val compared = play(input, block, held = 20 until 40)
+        val processed = play(input, block)
+
+        // One block each way belongs to the crossfade.
+        for (i in 21 * block * CHANNELS until 40 * block * CHANNELS) {
+            assertEquals("held, sample $i", input[i - delay], compared[i], 0f)
+        }
+        for (i in processed.indices) {
+            if (i in 20 * block * CHANNELS until 41 * block * CHANNELS) continue
+            assertEquals("not held, sample $i", processed[i], compared[i], 0f)
+        }
+        val difference = rms(FloatArray(processed.size - delay) { processed[it + delay] - input[it] })
+        assertTrue("the two should not sound alike, or this proves nothing", difference > 0.1f)
+    }
+
+    @Test
+    fun `pressing and releasing compare does not click`() {
+        val block = 96
+        val input = stereo(block * 120, tone(80.0, 0.3), tone(80.0, 0.3))
+        fun largestStep(output: FloatArray): Float {
+            val left = channel(output, 0)
+            return (block * 40 until left.size).maxOf { abs(left[it] - left[it - 1]) }
+        }
+
+        val steady = maxOf(largestStep(play(input, block)), largestStep(input))
+        val compared = largestStep(play(input, block, held = 60 until 90))
+        // The most a crossfade over one block may add on top of the waveform's own slope.
+        val fade = 2f / block
+        assertTrue("step $compared, steady $steady", compared <= steady + fade)
+    }
+
     @Test
     fun `reset clears filter and limiter state`() {
         val chain = PlaybackChain(RATE, CHANNELS).apply { gainDb = 12f }

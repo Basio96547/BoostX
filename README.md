@@ -16,7 +16,8 @@ BoostX is a minimal yet powerful sound enhancement tool: ready-made sounds that 
 
 - Six ready-made sounds: Best for listening, Signature, Deep bass, Vocals, Cinema and Night.
   One tap turns one on, a second tap turns it off. There is nothing to tune.
-- One-tap extras: Louder, Bass, Clarity, Space and Low-volume fullness.
+- One-tap extras: Louder, Bass, Clarity, Space and Low-volume fullness. One that is turned off
+  stays off in every sound.
 - Hold to compare with the original. The sounds are matched in level to a typical song, so
   the comparison is about the sound and not about which one is louder.
 - A volume slider that mirrors the system media volume — the app never changes the volume on

@@ -264,17 +264,16 @@ class MainActivity : AppCompatActivity() {
 
         compareButton.setOnTouchListener { _, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    audioService?.audioController?.setBypassed(true)
-                    compareButton.text = getString(R.string.compare_active_label)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    audioService?.audioController?.setBypassed(false)
-                    compareButton.text = getString(R.string.compare_button_label)
-                }
+                MotionEvent.ACTION_DOWN -> playOriginal(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> playOriginal(false)
             }
             false
         }
+    }
+
+    private fun playOriginal(held: Boolean) {
+        audioService?.setBypassed(held)
+        compareButton.setText(if (held) R.string.compare_active_label else R.string.compare_button_label)
     }
 
     private fun setupControls() {
@@ -432,6 +431,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The finger may still be down, and its release would arrive after the service is let go.
+        playOriginal(false)
         // Detach before unbinding: the service outlives this activity and must not keep it.
         audioService?.listener = null
         if (isBound) {

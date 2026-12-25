@@ -80,6 +80,22 @@ internal class PlaybackChain(
     private val widener = StereoWidener(sampleRate, channels)
     private val limiter = LookaheadLimiter(sampleRate, channels, HardwareProfile.LIMITER_CEILING_DB)
 
+    /**
+     * True while the compare button is held: the original comes out instead, sample for sample.
+     * The chain keeps running underneath, so letting go returns to it mid-song.
+     */
+    var bypassed: Boolean = false
+
+    /** The input, held back exactly as long as the limiter holds back the processed sound. */
+    private val originalDelay = FloatArray(limiter.lookaheadFrames * channels)
+    private var originalDelayIndex = 0
+
+    /** One block of the original, lined up with the processed one. */
+    private var original = FloatArray(0)
+
+    /** Share of the processed sound in the output as last applied; ramps like the gains. */
+    private var appliedWet = 1f
+
     /** The gains as last applied; each block ramps from these to the current targets. */
     private var appliedPreGain = 1f
     private var appliedOutGain = 1f
@@ -102,6 +118,8 @@ internal class PlaybackChain(
         compressor.reset()
         widener.reset()
         limiter.reset()
+        originalDelay.fill(0f)
+        originalDelayIndex = 0
         primed = false
     }
 
@@ -117,11 +135,15 @@ internal class PlaybackChain(
 
         val preGain = dbToLinear(-headroomDb)
         val outGain = dbToLinear(gainDb)
+        val wet = if (bypassed) 0f else 1f
         if (!primed) {
+            appliedWet = wet
             appliedPreGain = preGain
             appliedOutGain = outGain
             primed = true
         }
+
+        keepOriginal(buffer, frames * channels)
 
         // Tone, with the headroom cut ramped in.
         val preStep = (preGain - appliedPreGain) / frames
@@ -149,5 +171,26 @@ internal class PlaybackChain(
         appliedOutGain = outGain
 
         limiter.process(buffer, frames)
+
+        if (wet == 1f && appliedWet == 1f) return
+        val wetStep = (wet - appliedWet) / frames
+        var share = appliedWet
+        for (frame in 0 until frames) {
+            share += wetStep
+            for (i in frame * channels until (frame + 1) * channels) {
+                buffer[i] = original[i] + (buffer[i] - original[i]) * share
+            }
+        }
+        appliedWet = wet
+    }
+
+    /** Runs whether or not it is needed, so the original is there the moment compare is pressed. */
+    private fun keepOriginal(buffer: FloatArray, samples: Int) {
+        if (original.size < samples) original = FloatArray(samples)
+        for (i in 0 until samples) {
+            original[i] = originalDelay[originalDelayIndex]
+            originalDelay[originalDelayIndex] = buffer[i]
+            originalDelayIndex = (originalDelayIndex + 1) % originalDelay.size
+        }
     }
 }
